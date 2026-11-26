@@ -8,8 +8,8 @@ const successRate = new Rate("success_rate");
 const requestDuration = new Trend("request_duration");
 
 // Config
-const ALCHEMY_URL =
-  "https://eth-sepolia.g.alchemy.com/v2/mNVDS9BNNIgmXc5u1oBGNoB9_L2NOo_g";
+const ALCHEMY_URL = __ENV.ALCHEMY_URL; // e.g. https://eth-sepolia.g.alchemy.com/v2/<key>, never commit the key
+if (!ALCHEMY_URL) throw new Error("Set ALCHEMY_URL, e.g. k6 run -e ALCHEMY_URL=... alchemy-test.js");
 const fromBlock = "latest";
 const toBlock = "latest";
 const contractAddress = "0x6e7d437441199bA5cB451921CA58CeAA5E2c293A";

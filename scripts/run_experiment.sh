@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Run one experiment repetition with full provenance.
+#
+#   scripts/run_experiment.sh --exp test1-gap --config B --run 3 --seed 1003 [--reset] -- <command...>
+#
+# Example:
+#   scripts/run_experiment.sh --exp test3-delivery --config legacy --run 1 --seed 1 --reset -- \
+#     k6 run -e BASE_URL=http://localhost:3000 -e ITERATIONS=1800 \
+#        --summary-export '$RUN_DIR/k6_summary.json' --out csv='$RUN_DIR/k6.csv.gz' test-methods/onchain-sync.js
+#   ($RUN_DIR inside single quotes is expanded by this script.)
+#
+# Creates results/<exp>/<config>/run-<NN>_<UTC>/ containing
+#   manifest.json        experiment, config, run, seed, command, start/end, exit code, git commits
+#   machine/             machine_info.txt (no serials or UUIDs)
+#   telemetry/           host.csv, docker_stats.jsonl, thermal.log, macmon.jsonl (if available)
+#   events.csv           markers (run_start, load_end, post_wait_end, faults via scripts/mark.sh)
+#   db/                  health snapshots before/after, exported tables
+#   stdout.log           command output
+#   SHA256SUMS           checksums of every file
+set -uo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+[[ -f "$ROOT/experiments.env" ]] && source "$ROOT/experiments.env"
+export PERF_DIR="$ROOT" FINCUBE_DIR="${FINCUBE_DIR:-}"
+
+EXP="" CONFIG="default" RUN="" SEED="" RESET=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --exp) EXP="$2"; shift 2 ;;
+    --config) CONFIG="$2"; shift 2 ;;
+    --run) RUN="$2"; shift 2 ;;
+    --seed) SEED="$2"; shift 2 ;;
+    --reset) RESET=1; shift ;;
+    --) shift; break ;;
+    *) echo "unknown option $1" >&2; exit 2 ;;
+  esac
+done
+[[ -n "$EXP" && -n "$RUN" && $# -gt 0 ]] || { sed -n 3,6p "$0"; exit 2; }
+
+# Paper runs must come from committed code.
+for d in "$ROOT" "$FINCUBE_DIR"; do
+  [[ -n "$d" && -d "$d/.git" ]] || continue
+  if [[ -n "$(git -C "$d" status --porcelain)" && "${ALLOW_DIRTY:-0}" != "1" ]]; then
+    echo "uncommitted changes in $d; commit first (or ALLOW_DIRTY=1 for a trial run)" >&2; exit 3
+  fi
+done
+
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+export RUN_DIR="$ROOT/results/$EXP/$CONFIG/run-$(printf '%02d' "$RUN")_$STAMP"
+export SEED
+mkdir -p "$RUN_DIR"/{machine,db}
+now() { python3 -c 'import datetime as d; print(d.datetime.now(d.timezone.utc).isoformat(timespec="milliseconds"))'; }
+commit() { [[ -n "$1" && -d "$1/.git" ]] && git -C "$1" rev-parse HEAD || echo ""; }
+
+[[ "$RESET" == "1" ]] && "$ROOT/scripts/db_tools.sh" reset --yes
+"$ROOT/scripts/machine_info.sh" "$RUN_DIR/machine" >/dev/null
+command -v docker >/dev/null && [[ -n "${DB_TARGETS:-}" ]] && "$ROOT/scripts/db_tools.sh" health "$RUN_DIR/db" pre
+"$ROOT/scripts/telemetry.sh" start "$RUN_DIR"
+trap '"$ROOT/scripts/telemetry.sh" stop "$RUN_DIR" >/dev/null 2>&1' EXIT INT TERM
+
+START="$(now)"; "$ROOT/scripts/mark.sh" run_start "seed=$SEED"
+CMDLINE=("$@"); CMDLINE=("${CMDLINE[@]//\$RUN_DIR/$RUN_DIR}")
+"${CMDLINE[@]}" 2>&1 | tee "$RUN_DIR/stdout.log"
+CODE="${PIPESTATUS[0]}"
+"$ROOT/scripts/mark.sh" load_end "exit=$CODE"
+
+WAIT="${POST_RUN_WAIT:-0}"
+if [[ "$WAIT" -gt 0 ]]; then echo "recording $WAIT s more for batch jobs to finish..."; sleep "$WAIT"; fi
+"$ROOT/scripts/mark.sh" post_wait_end ""
+END="$(now)"
+
+if command -v docker >/dev/null && [[ -n "${DB_TARGETS:-}" ]]; then
+  "$ROOT/scripts/db_tools.sh" health "$RUN_DIR/db" post
+  "$ROOT/scripts/db_tools.sh" export "$RUN_DIR/db"
+fi
+"$ROOT/scripts/telemetry.sh" stop "$RUN_DIR"; trap - EXIT INT TERM
+
+python3 - "$RUN_DIR/manifest.json" <<EOF
+import json, sys
+json.dump({
+  "experiment": "$EXP", "config": "$CONFIG", "run": int("$RUN"), "seed": "$SEED",
+  "start_utc": "$START", "end_utc": "$END", "post_run_wait_s": int("$WAIT"), "exit_code": int("$CODE"),
+  "command": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "${CMDLINE[@]}"),
+  "commits": {"performance-testing": "$(commit "$ROOT")", "fincube": "$(commit "$FINCUBE_DIR")"},
+  "allow_dirty": "${ALLOW_DIRTY:-0}" == "1",
+  "env": {k: v for k, v in {"SAMPLE_INTERVAL": "${SAMPLE_INTERVAL:-1}", "DOCKER_INTERVAL": "${DOCKER_INTERVAL:-2}"}.items()},
+}, open(sys.argv[1], "w"), indent=2)
+EOF
+( cd "$RUN_DIR" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 $(command -v shasum >/dev/null && echo "shasum -a 256" || echo sha256sum) > SHA256SUMS )
+echo "run saved: $RUN_DIR (exit $CODE)"
+exit "$CODE"

@@ -1,1 +1,6 @@
 .venv
+# revision tooling
+experiments.env
+results/
+dist/
+__pycache__/

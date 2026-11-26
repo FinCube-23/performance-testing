@@ -8,7 +8,7 @@ const successRate = new Rate("success_rate");
 const requestDuration = new Trend("request_duration");
 
 const GRAPHQL_URL =
-  "https://api.studio.thegraph.com/query/93678/fincube-proxy-supgraph/0.0.1";
+  __ENV.GRAPHQL_URL
 const contractAddress = "0x6e7d437441199bA5cB451921CA58CeAA5E2c293A";
 const fromTimestamp = "0";
 const toTimestamp = "9999999999";

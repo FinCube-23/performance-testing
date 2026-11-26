@@ -143,3 +143,41 @@ The analysis generates:
 - [InfluxDB Documentation](https://docs.influxdata.com/influxdb/v1.8/)
 - [Grafana Documentation](https://grafana.com/docs/)
 - [k6 Official Grafana Dashboard](https://grafana.com/grafana/dashboards/2587-k6-load-testing-results/)
+
+---
+
+## 10. Revision experiments (v2.0.0)
+
+### Setup (once)
+
+```sh
+brew install k6 gitleaks          # macOS; macmon is optional: brew install macmon
+pip install -r requirements.txt
+cp experiments.env.example experiments.env   # fill database names/users from each service's .env
+```
+
+Set Docker's CPU and memory limits once (Docker Desktop → Settings → Resources) and keep them fixed for all runs.
+Run on AC power with Low Power Mode off and other apps closed.
+
+### One run
+
+```sh
+scripts/run_experiment.sh --exp test3-delivery --config legacy --run 1 --seed 1 --reset -- \
+  k6 run -e BASE_URL=http://localhost:3000 -e ITERATIONS=1800 \
+     --summary-export '$RUN_DIR/k6_summary.json' test-methods/onchain-sync.js
+```
+
+Each run gets `results/<exp>/<config>/run-NN_<UTC>/` with `manifest.json`, `machine/`, `telemetry/`
+(`host.csv`, `docker_stats.jsonl`, `thermal.log`, optional `macmon.jsonl`), `events.csv`, `db/` (health snapshots
+and table exports), `stdout.log` and `SHA256SUMS`. Mark fault injections from any script with
+`scripts/mark.sh fault_start "gap 50 blocks"` (uses `$RUN_DIR`).
+
+### Re-analysis of the version 1 data
+
+```sh
+python3 analysis/revision_analysis.py --root . --outdir reports/revision
+```
+
+### Releasing
+
+See `RELEASING.md`. Raw run data goes to Zenodo (`scripts/bundle_results.sh`), not into git.
