@@ -12,6 +12,11 @@ for s in results/*/*/run-*/SHA256SUMS; do
   ( cd "$(dirname "$s")" && $SHA -c --quiet SHA256SUMS ) \
     || { echo "checksum mismatch in $(dirname "$s")"; exit 1; }
 done
+# Re-run the secret check over every logs folder: nothing may be packed if a known secret value is found.
+for d in results/*/*/run-*/logs; do
+  [[ -d "$d" ]] || continue
+  scripts/service_logs.sh --check "$d" > /dev/null || { echo "known secret value found in $d; refusing to pack"; exit 1; }
+done
 # Hashes of the private dumps (same format as `shasum -a 256`, paths relative to the repository root).
 : > "dist/forensic-dumps-$TAG.sha256"
 while IFS= read -r -d '' f; do $SHA "$f" >> "dist/forensic-dumps-$TAG.sha256"; done < <(find results -type f -name '*.dump' -print0 | sort -z)

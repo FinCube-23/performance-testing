@@ -15,6 +15,7 @@
 #   telemetry/           host.csv, docker_stats.jsonl, thermal.log, macmon.jsonl (if available)
 #   events.csv           markers (run_start, load_end, post_wait_end, faults via scripts/mark.sh)
 #   db/                  health snapshots before/after, exported tables
+#   logs/                redacted docker logs of LOG_CONTAINERS for the run window, redaction_report.txt (SERVICE_LOGS=1, default)
 #   db/forensic/         pg_dump + row counts at pre_reset (with --reset), pre_run and post_run (FORENSIC_DUMP=1, default);
 #                        the dumps contain account data and must stay private, only their hashes are published
 #   stdout.log           command output
@@ -25,6 +26,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export PERF_DIR="$ROOT" FINCUBE_DIR="${FINCUBE_DIR:-}"
 
 FORENSIC_DUMP="${FORENSIC_DUMP:-1}"   # 1 = database snapshots before and after the run
+SERVICE_LOGS="${SERVICE_LOGS:-1}"     # 1 = redacted service logs for the run window
 EXP="" CONFIG="default" RUN="" SEED="" RESET=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -80,6 +82,10 @@ if [[ "$WAIT" -gt 0 ]]; then echo "recording $WAIT s more for batch jobs to fini
 END="$(now)"
 
 forensic post_run
+LOGS_RC=0
+if [[ "$SERVICE_LOGS" == "1" ]]; then
+  "$ROOT/scripts/service_logs.sh" "$RUN_DIR" "$START" "$END" || { LOGS_RC=$?; echo "ERROR: service logs failed (exit $LOGS_RC); see messages above" >&2; }
+fi
 if have_db; then
   "$ROOT/scripts/db_tools.sh" health "$RUN_DIR/db" post
   "$ROOT/scripts/db_tools.sh" export "$RUN_DIR/db"
@@ -94,9 +100,10 @@ json.dump({
   "command": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "${CMDLINE[@]}"),
   "commits": {"performance-testing": "$(commit "$ROOT")", "fincube": "$(commit "$FINCUBE_DIR")"},
   "allow_dirty": "${ALLOW_DIRTY:-0}" == "1",
-  "env": {k: v for k, v in {"SAMPLE_INTERVAL": "${SAMPLE_INTERVAL:-1}", "DOCKER_INTERVAL": "${DOCKER_INTERVAL:-2}", "FORENSIC_DUMP": "$FORENSIC_DUMP"}.items()},
+  "env": {k: v for k, v in {"SAMPLE_INTERVAL": "${SAMPLE_INTERVAL:-1}", "DOCKER_INTERVAL": "${DOCKER_INTERVAL:-2}", "FORENSIC_DUMP": "$FORENSIC_DUMP", "SERVICE_LOGS": "$SERVICE_LOGS"}.items()},
 }, open(sys.argv[1], "w"), indent=2)
 EOF
 ( cd "$RUN_DIR" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 $(command -v shasum >/dev/null && echo "shasum -a 256" || echo sha256sum) > SHA256SUMS )
 echo "run saved: $RUN_DIR (exit $CODE)"
+[[ "$CODE" == 0 && "$LOGS_RC" != 0 ]] && exit 4   # a run without its redacted logs is incomplete
 exit "$CODE"
