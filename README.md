@@ -217,10 +217,11 @@ docker exec <container> dropdb -U <user> scratch_audit
 output (stdout and stderr) for every container in `LOG_CONTAINERS`, from the start to the end of the run.
 Redaction happens in the pipe, so raw logs never touch the disk. Known secret values read from `SECRET_ENV_FILES`
 and common secret patterns (Alchemy/Infura keys, Bearer tokens, JWTs, credentials in URLs, `key=`/`token=`/
-`password=`/`secret=` assignments) become `<redacted>`. `logs/redaction_report.txt` gives the number of
-replacements per rule and container, never the values. After writing, the harness searches the logs for every
-known secret value; any hit deletes `logs/` and fails the run. `scripts/bundle_results.sh` repeats that check
-before packing.
+`password=`/`secret=` assignments) become `<redacted>`. A known value is matched only as a whole token (not
+next to a letter, digit or underscore), so a short password does not blank out names such as `kong_gateway`.
+`logs/redaction_report.txt` gives the number of replacements per rule and container, never the values. After
+writing, the harness scans `logs/*.log` (only those files) for every known secret value; any hit deletes
+`logs/` and fails the run. `scripts/bundle_results.sh` repeats that check before packing.
 
 ### Privacy
 

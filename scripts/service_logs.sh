@@ -7,11 +7,14 @@
 # (stdout and stderr) -> redact in the pipe -> <run_dir>/logs/<container>.log. Raw logs never touch the disk.
 # Redaction (scripts/redact_logs.py), replacing with <redacted>:
 #   a) the literal values of every variable named *KEY*, *SECRET*, *PASSWORD*, *TOKEN*, *PASS* or *MNEMONIC*
-#      in the files listed in SECRET_ENV_FILES, read at run time and never written anywhere;
+#      in the files listed in SECRET_ENV_FILES, read at run time and never written anywhere. A value matches
+#      only as a whole token (not next to a letter, digit or underscore), so a short password does not blank
+#      out container names such as kong_gateway;
 #   b) patterns: Alchemy/Infura keys (/v2/<key>, /v3/<key>), Bearer tokens, JWTs, credentials in URLs
 #      (scheme://user:pass@), and key=/token=/password=/secret= assignments.
-# Writes logs/redaction_report.txt (replacement counts per rule and container, never values), then greps the
-# logs for every known secret value. Any hit deletes the logs folder and exits 3.
+# Writes logs/redaction_report.txt (replacement counts per rule and container, never values), then scans
+# logs/*.log (only those files) for every known secret value, as whole tokens. Any hit deletes the logs folder
+# and exits 3.
 # Times are RFC 3339, for example 2026-11-28T10:00:00.000+00:00.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -69,7 +72,7 @@ PY
 
 echo "secret check:"
 if python3 -I "$REDACT" check "$LOGS" | tee "$CNT/check.txt"; then
-  { echo; echo "secret check (grep for every known secret value in this folder): PASS"; sed -n '/^PASS /p' "$CNT/check.txt"; } >> "$LOGS/redaction_report.txt"
+  { echo; echo "secret check (every known secret value, whole-token match, in logs/*.log): PASS"; sed -n '/^PASS /p' "$CNT/check.txt"; } >> "$LOGS/redaction_report.txt"
 else
   echo "SECRET FOUND IN LOGS: deleting $LOGS" >&2
   rm -rf "$LOGS"; exit 3

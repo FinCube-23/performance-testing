@@ -4,16 +4,22 @@
   redact_logs.py redact <counts_json>   stdin -> stdout, replacing secrets with <redacted>;
                                         writes the number of replacements per rule to <counts_json>
   redact_logs.py load                   read the secret files and print how many variables were found (exit 2 if unreadable)
-  redact_logs.py check <dir>...         for every known secret value, grep the folders and require 0 hits;
+  redact_logs.py check <dir>...         for every known secret value, scan the *.log files directly inside each
+                                        folder (nothing else, so not redaction_report.txt) and require 0 hits;
                                         prints pass/fail per variable NAME, exits 1 on any hit
 
 Known secret values are read at run time from the files listed in SECRET_ENV_FILES (space separated),
 for variable names containing KEY, SECRET, PASSWORD, TOKEN, PASS or MNEMONIC. They are held in memory only.
+
+A secret value is matched only as a whole token: not preceded or followed by a letter, digit or underscore.
+A short value such as a four-letter password therefore does not blank out container names like kong_gateway,
+while ":<value>@", "=<value>" and a standalone value are still replaced. The redactor and the check use the
+same matcher, so the check reports exactly what the redactor would have replaced.
 """
+import glob
 import json
 import os
 import re
-import subprocess
 import sys
 import urllib.parse
 
@@ -22,6 +28,25 @@ LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*
 MIN_LEN = 4  # shorter values would blank out ordinary log text
 PLACEHOLDERS = {"true", "false", "null", "none", "yes", "no", "changeme", "<redacted>"}
 R = "<redacted>"
+HEX_RE = re.compile(r"(?:0x)?[0-9a-fA-F]{32,}")
+
+
+def variants(value):
+    """Forms of one secret value to match: itself, its URL-encoded form and, for long hex values such as
+    private keys, the form with or without the 0x prefix (otherwise 0x<hex> would not be a whole token)."""
+    forms = {value, urllib.parse.quote(value, safe="")}
+    if HEX_RE.fullmatch(value):
+        bare = value[2:] if value[:2].lower() == "0x" else value
+        forms |= {bare, "0x" + bare}
+    return forms
+
+
+def token_regex(values):
+    """One regex matching any of the values as a whole token (longest alternative first)."""
+    values = sorted({v for v in values if v}, key=len, reverse=True)
+    if not values:
+        return None
+    return re.compile(r"(?<!\w)(?:" + "|".join(re.escape(v) for v in values) + r")(?!\w)")
 
 
 def load_secrets():
@@ -57,12 +82,13 @@ def load_secrets():
 
 
 def build_rules(secrets):
-    values = set(secrets.values())
-    values |= {urllib.parse.quote(v, safe="") for v in list(values)}
-    values = sorted((v for v in values if v), key=len, reverse=True)
+    values = set()
+    for v in secrets.values():
+        values |= variants(v)
     rules = []
-    if values:
-        rules.append(("literal_secret_values", re.compile("|".join(re.escape(v) for v in values)), R))
+    literal = token_regex(values)
+    if literal is not None:
+        rules.append(("literal_secret_values", literal, R))
     # Order matters: URL credentials and keys before the generic assignment rule.
     rules += [
         ("alchemy_infura_key", re.compile(r"(?i)((?:alchemy|infura)[\w.\-]*(?::\d+)?/(?:[\w\-]+/)*?v\d+/)[A-Za-z0-9_\-]{8,}"), r"\1" + R),
@@ -97,17 +123,25 @@ def redact(counts_path):
 
 def check(dirs):
     secrets, _, skipped = load_secrets()
+    files = []
+    for d in dirs:
+        if not os.path.isdir(d):
+            print(f"not a directory: {d}", file=sys.stderr)
+            return 2
+        files += sorted(glob.glob(os.path.join(d, "*.log")))
+    if not files:
+        print("warning: no *.log files to scan", file=sys.stderr)
+    texts = []
+    for path in files:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            texts.append(fh.read())
     failed = 0
     for name in sorted(secrets):
-        # The value goes to grep on stdin, never on the command line.
-        res = subprocess.run(["grep", "-rlaF", "-f", "/dev/stdin", *dirs], input=secrets[name].encode(),
-                             capture_output=True)
-        if res.returncode not in (0, 1):  # grep error (for example a missing folder) counts as a failure
-            print(f"grep error for {name}", file=sys.stderr)
-        hit = res.returncode != 1
+        rx = token_regex(variants(secrets[name]))
+        hit = any(rx.search(text) for text in texts)
         failed += hit
         print(f"{'FAIL' if hit else 'PASS'} {name}")
-    print(f"secret check: {len(secrets)} variables, {failed} with hits "
+    print(f"secret check: {len(secrets)} variables, {failed} with hits in {len(files)} log files "
           f"({skipped} skipped: shorter than {MIN_LEN} characters or a placeholder)")
     return 1 if failed else 0
 
