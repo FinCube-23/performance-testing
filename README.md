@@ -224,6 +224,24 @@ next to a letter, digit or underscore), so a short password does not blank out n
 writing, the harness scans `logs/*.log` (only those files) for every known secret value; any hit deletes
 `logs/` and fails the run. `scripts/bundle_results.sh` repeats that check before packing.
 
+### Authenticated runs
+
+The endpoints the on-chain sync test calls through Kong need an access token: the user-management service answers
+`401` without one (Django REST framework with `simplejwt`; Kong has no authentication plugin). The test reads it from
+`BEARER_TOKEN`. Keep the token out of the repositories, the shell history and the logs:
+
+```bash
+scripts/get_token.sh          # asks for the email and password (nothing is echoed), run it in your own terminal
+```
+
+It logs in through `http://localhost:3000/user-management-service/api/users/login` and writes one line,
+`export BEARER_TOKEN='<token>'`, to `$TOKEN_FILE` (default `~/.fincube_token`, mode 600, refused inside a git
+repository). It prints only the path and the expiry time. Set `TOKEN_FILE` in `experiments.env`; then
+`scripts/run_experiment.sh` runs the command with `BEARER_TOKEN` from that file, refuses to start if the token
+expires in less than 60 minutes, and records only `"token_file_used": true` or `false` in `manifest.json`. k6 reads
+exported environment variables by default (checked with k6 v2.4.0), so the command needs no `-e BEARER_TOKEN=...`
+and no `--include-system-env-vars`. The access token lives for one day.
+
 ### Privacy
 
 - The database dumps contain account data and stay private. `scripts/bundle_results.sh` leaves `*.dump` files out

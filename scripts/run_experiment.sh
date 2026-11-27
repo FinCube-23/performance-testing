@@ -9,6 +9,10 @@
 #        --summary-export '$RUN_DIR/k6_summary.json' --out csv='$RUN_DIR/k6.csv.gz' test-methods/onchain-sync.js
 #   ($RUN_DIR inside single quotes is expanded by this script.)
 #
+# API token: if TOKEN_FILE is set and readable (create it with scripts/get_token.sh), the command runs with
+# BEARER_TOKEN from it. The run refuses to start when the token expires in less than 60 minutes. The value is never
+# printed or stored; manifest.json records only "token_file_used": true or false.
+#
 # Creates results/<exp>/<config>/run-<NN>_<UTC>/ containing
 #   manifest.json        experiment, config, run, seed, command, start/end, exit code, git commits
 #   machine/             machine_info.txt (no serials or UUIDs)
@@ -49,6 +53,18 @@ for d in "$ROOT" "$FINCUBE_DIR"; do
   fi
 done
 
+# Optional API token. Checked before anything is created or reset; the value is never printed.
+TOKEN_FILE_USED=false
+TOKEN_MIN_MINUTES=60
+if [[ -n "${TOKEN_FILE:-}" ]]; then
+  if [[ -r "$TOKEN_FILE" ]]; then
+    python3 -I "$ROOT/scripts/token_tool.py" check "$TOKEN_FILE" "$TOKEN_MIN_MINUTES" || exit "$?"
+    TOKEN_FILE_USED=true
+  else
+    echo "WARNING: TOKEN_FILE is set but not readable ($TOKEN_FILE); running without a token" >&2
+  fi
+fi
+
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 export RUN_DIR="$ROOT/results/$EXP/$CONFIG/run-$(printf '%02d' "$RUN")_$STAMP"
 export SEED
@@ -72,7 +88,12 @@ trap '"$ROOT/scripts/telemetry.sh" stop "$RUN_DIR" >/dev/null 2>&1' EXIT INT TER
 
 START="$(now)"; "$ROOT/scripts/mark.sh" run_start "seed=$SEED"
 CMDLINE=("$@"); CMDLINE=("${CMDLINE[@]//\$RUN_DIR/$RUN_DIR}")
-"${CMDLINE[@]}" 2>&1 | tee "$RUN_DIR/stdout.log"
+if [[ "$TOKEN_FILE_USED" == true ]]; then
+  # The token is loaded in a subshell, so it is not in this script's environment or in the steps after the command.
+  ( source "$TOKEN_FILE" && export BEARER_TOKEN && exec "${CMDLINE[@]}" ) 2>&1 | tee "$RUN_DIR/stdout.log"
+else
+  "${CMDLINE[@]}" 2>&1 | tee "$RUN_DIR/stdout.log"
+fi
 CODE="${PIPESTATUS[0]}"
 "$ROOT/scripts/mark.sh" load_end "exit=$CODE"
 
@@ -100,6 +121,7 @@ json.dump({
   "command": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "${CMDLINE[@]}"),
   "commits": {"performance-testing": "$(commit "$ROOT")", "fincube": "$(commit "$FINCUBE_DIR")"},
   "allow_dirty": "${ALLOW_DIRTY:-0}" == "1",
+  "token_file_used": "$TOKEN_FILE_USED" == "true",
   "env": {k: v for k, v in {"SAMPLE_INTERVAL": "${SAMPLE_INTERVAL:-1}", "DOCKER_INTERVAL": "${DOCKER_INTERVAL:-2}", "FORENSIC_DUMP": "$FORENSIC_DUMP", "SERVICE_LOGS": "$SERVICE_LOGS"}.items()},
 }, open(sys.argv[1], "w"), indent=2)
 EOF
