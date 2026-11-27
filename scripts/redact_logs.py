@@ -9,7 +9,9 @@
                                         prints pass/fail per variable NAME, exits 1 on any hit
 
 Known secret values are read at run time from the files listed in SECRET_ENV_FILES (space separated),
-for variable names containing KEY, SECRET, PASSWORD, TOKEN, PASS or MNEMONIC. They are held in memory only.
+for variable names containing KEY, SECRET, PASSWORD, TOKEN, PASS or MNEMONIC, and for every variable named in
+SECRET_EXTRA_NAMES (space separated, exact names) even when the name contains none of those words, for example
+ALCHEMY_ENDPOINT. They are held in memory only.
 
 A secret value is matched only as a whole token: not preceded or followed by a letter, digit or underscore.
 A short value such as a four-letter password therefore does not blank out container names like kong_gateway,
@@ -54,6 +56,7 @@ def load_secrets():
     files = os.environ.get("SECRET_ENV_FILES", "").split()
     if not files:
         sys.exit("SECRET_ENV_FILES is empty: refusing to write logs without a secret list")
+    extra_names = set(os.environ.get("SECRET_EXTRA_NAMES", "").split())
     secrets, skipped = {}, 0
     for path in files:
         try:
@@ -65,7 +68,7 @@ def load_secrets():
                 if line.lstrip().startswith("#"):
                     continue
                 m = LINE_RE.match(line.rstrip("\n"))
-                if not m or not NAME_RE.search(m.group(1)):
+                if not m or not (NAME_RE.search(m.group(1)) or m.group(1) in extra_names):
                     continue
                 name, val = m.group(1), m.group(2)
                 if val[:1] in "\"'" and val.endswith(val[:1]) and len(val) >= 2:

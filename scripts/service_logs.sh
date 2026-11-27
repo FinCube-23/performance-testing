@@ -7,7 +7,8 @@
 # (stdout and stderr) -> redact in the pipe -> <run_dir>/logs/<container>.log. Raw logs never touch the disk.
 # Redaction (scripts/redact_logs.py), replacing with <redacted>:
 #   a) the literal values of every variable named *KEY*, *SECRET*, *PASSWORD*, *TOKEN*, *PASS* or *MNEMONIC*
-#      in the files listed in SECRET_ENV_FILES, read at run time and never written anywhere. A value matches
+#      in the files listed in SECRET_ENV_FILES, plus every variable named in SECRET_EXTRA_NAMES, read at run
+#      time and never written anywhere. A value matches
 #      only as a whole token (not next to a letter, digit or underscore), so a short password does not blank
 #      out container names such as kong_gateway;
 #   b) patterns: Alchemy/Infura keys (/v2/<key>, /v3/<key>), Bearer tokens, JWTs, credentials in URLs
@@ -20,6 +21,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 [[ -f "$HERE/experiments.env" ]] && source "$HERE/experiments.env"
 export SECRET_ENV_FILES="${SECRET_ENV_FILES:-}"
+export SECRET_EXTRA_NAMES="${SECRET_EXTRA_NAMES:-}"
 REDACT="$HERE/scripts/redact_logs.py"
 
 if [[ "${1:-}" == "--check" ]]; then

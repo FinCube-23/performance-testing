@@ -216,7 +216,8 @@ docker exec <container> dropdb -U <user> scratch_audit
 **Redacted service logs** (`SERVICE_LOGS=1`, the default). `logs/<container>.log` holds `docker logs --timestamps`
 output (stdout and stderr) for every container in `LOG_CONTAINERS`, from the start to the end of the run.
 Redaction happens in the pipe, so raw logs never touch the disk. Known secret values read from `SECRET_ENV_FILES`
-and common secret patterns (Alchemy/Infura keys, Bearer tokens, JWTs, credentials in URLs, `key=`/`token=`/
+(variables named like `KEY`, `SECRET`, `PASSWORD`, `TOKEN`, `PASS`, `MNEMONIC`, plus the exact names in
+`SECRET_EXTRA_NAMES`, for example `ALCHEMY_ENDPOINT`) and common secret patterns (Alchemy/Infura keys, Bearer tokens, JWTs, credentials in URLs, `key=`/`token=`/
 `password=`/`secret=` assignments) become `<redacted>`. A known value is matched only as a whole token (not
 next to a letter, digit or underscore), so a short password does not blank out names such as `kong_gateway`.
 `logs/redaction_report.txt` gives the number of replacements per rule and container, never the values. After

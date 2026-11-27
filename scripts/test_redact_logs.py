@@ -77,6 +77,23 @@ class RedactorTest(unittest.TestCase):
             out = self.run_redact(f"signer key {form} loaded\n")
             self.assertNotIn(HEX, out, form)
 
+    # ---- extra names -----------------------------------------------------
+    def test_extra_names_cover_variables_without_a_trigger_word(self):
+        with open(self.env_file, "a") as fh:
+            fh.write("ALCHEMY_ENDPOINT=rpc-node-0123456789abcdef\n")
+        line = "using rpc-node-0123456789abcdef now\n"
+        self.assertEqual(self.run_redact(line), line)                       # name has no trigger word: not a secret
+        out = self.run_redact(line, {"SECRET_EXTRA_NAMES": "ALCHEMY_API ALCHEMY_ENDPOINT"})
+        self.assertEqual(out, "using <redacted> now\n")
+
+    def test_extra_names_are_checked_too(self):
+        with open(self.env_file, "a") as fh:
+            fh.write("ALCHEMY_ENDPOINT=rpc-node-0123456789abcdef\n")
+        d = self.write("a.log", "leak rpc-node-0123456789abcdef\n")
+        self.assertEqual(self.run_check(d).returncode, 0)                   # not listed: not known to the check
+        res = self.run_check(d, extra_env={"SECRET_EXTRA_NAMES": "ALCHEMY_ENDPOINT"})
+        self.assertEqual(res.returncode, 1, res.stdout)
+
     # ---- check -----------------------------------------------------------
     def test_check_passes_on_clean_logs(self):
         d = self.write("a.log", "acme_gateway ok\n<redacted>\n")
