@@ -13,6 +13,10 @@
 # BEARER_TOKEN from it. The run refuses to start when the token expires in less than 60 minutes. The value is never
 # printed or stored; manifest.json records only "token_file_used": true or false.
 #
+# Fixtures: unless FIXTURE_CHECK=0 (default 1), scripts/setup_fixtures.sh --check runs before anything is reset or
+# recorded, and the run refuses to start (exit 5) if organization ORG_ID or its admin wallet is not as the sync test
+# needs it. Fix it with scripts/setup_fixtures.sh. Runs that need no token or organization set FIXTURE_CHECK=0.
+#
 # Creates results/<exp>/<config>/run-<NN>_<UTC>/ containing
 #   manifest.json        experiment, config, run, seed, command, start/end, exit code, git commits
 #   machine/             machine_info.txt (no serials or UUIDs)
@@ -63,6 +67,12 @@ if [[ -n "${TOKEN_FILE:-}" ]]; then
   else
     echo "WARNING: TOKEN_FILE is set but not readable ($TOKEN_FILE); running without a token" >&2
   fi
+fi
+
+# Fixtures must be in place before anything is reset or recorded.
+FIXTURE_CHECK="${FIXTURE_CHECK:-1}"
+if [[ "$FIXTURE_CHECK" == "1" ]]; then
+  "$ROOT/scripts/setup_fixtures.sh" --check || { echo "refusing to start: fixture check failed (see above; FIXTURE_CHECK=0 skips it)" >&2; exit 5; }
 fi
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -122,7 +132,7 @@ json.dump({
   "commits": {"performance-testing": "$(commit "$ROOT")", "fincube": "$(commit "$FINCUBE_DIR")"},
   "allow_dirty": "${ALLOW_DIRTY:-0}" == "1",
   "token_file_used": "$TOKEN_FILE_USED" == "true",
-  "env": {k: v for k, v in {"SAMPLE_INTERVAL": "${SAMPLE_INTERVAL:-1}", "DOCKER_INTERVAL": "${DOCKER_INTERVAL:-2}", "FORENSIC_DUMP": "$FORENSIC_DUMP", "SERVICE_LOGS": "$SERVICE_LOGS"}.items()},
+  "env": {k: v for k, v in {"SAMPLE_INTERVAL": "${SAMPLE_INTERVAL:-1}", "DOCKER_INTERVAL": "${DOCKER_INTERVAL:-2}", "FORENSIC_DUMP": "$FORENSIC_DUMP", "SERVICE_LOGS": "$SERVICE_LOGS", "FIXTURE_CHECK": "$FIXTURE_CHECK"}.items()},
 }, open(sys.argv[1], "w"), indent=2)
 EOF
 ( cd "$RUN_DIR" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 $(command -v shasum >/dev/null && echo "shasum -a 256" || echo sha256sum) > SHA256SUMS )

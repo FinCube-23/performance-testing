@@ -173,6 +173,10 @@ Check these before every run (`results/` is git-ignored, so nothing here is comm
 - Close pgAdmin, Grafana and browsers during final runs, so they do not add CPU load.
 - The monitoring page lives in FinCube. Open it before the run:
   `scripts/ops_dashboard.sh --results <this repo>/results` (run from the FinCube checkout).
+- Fixtures: organization 1 must exist and its admin's `wallet_address` must equal `FIXTURE_WALLET`, because the UMS
+  consumer silently drops a transaction event unless `onChainData.signedBy` equals that wallet. Run
+  `scripts/setup_fixtures.sh` once (it changes nothing when everything already matches). Each run then executes
+  `scripts/setup_fixtures.sh --check` first and refuses to start (exit 5) on a mismatch; `FIXTURE_CHECK=0` skips it.
 - Values given on the command line win over `experiments.env`, for example `POST_RUN_WAIT=240 scripts/run_experiment.sh ...`.
 
 ### One run
