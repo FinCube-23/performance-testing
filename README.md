@@ -159,6 +159,22 @@ cp experiments.env.example experiments.env   # fill database names/users from ea
 Set Docker's CPU and memory limits once (Docker Desktop → Settings → Resources) and keep them fixed for all runs.
 Run on AC power with Low Power Mode off and other apps closed.
 
+### Run prerequisites
+
+Check these before every run (`results/` is git-ignored, so nothing here is committed):
+
+- Start FinCube and its graph-node stack. FinCube is the `DAO-Proposal-Governance` checkout; the graph-node
+  stack (`fincube-graph-node`, `fincube-graph-postgres`, `fincube-graph-ipfs`) is started from `web3/subgraph`
+  in that checkout. `docker ps` must list all of them.
+- Keep the FinCube branch and working tree fixed for the whole series of runs. The audit-trail container runs
+  the mounted working tree, so switching branches or editing files changes the system under test. The harness
+  records the FinCube commit in every manifest and refuses a dirty tree unless `ALLOW_DIRTY=1` is set.
+- Use AC power with Low Power Mode off, and have k6 installed (`k6 version`).
+- Close pgAdmin, Grafana and browsers during final runs, so they do not add CPU load.
+- The monitoring page lives in FinCube. Open it before the run:
+  `scripts/ops_dashboard.sh --results <this repo>/results` (run from the FinCube checkout).
+- Values given on the command line win over `experiments.env`, for example `POST_RUN_WAIT=240 scripts/run_experiment.sh ...`.
+
 ### One run
 
 ```sh
@@ -168,9 +184,52 @@ scripts/run_experiment.sh --exp test3-delivery --config legacy --run 1 --seed 1 
 ```
 
 Each run gets `results/<exp>/<config>/run-NN_<UTC>/` with `manifest.json`, `machine/`, `telemetry/`
-(`host.csv`, `docker_stats.jsonl`, `thermal.log`, optional `macmon.jsonl`), `events.csv`, `db/` (health snapshots
-and table exports), `stdout.log` and `SHA256SUMS`. Mark fault injections from any script with
-`scripts/mark.sh fault_start "gap 50 blocks"` (uses `$RUN_DIR`).
+(`host.csv`, `docker_stats.jsonl`, `thermal.log`, optional `macmon.jsonl`), `events.csv`, `db/` (health snapshots,
+table exports and `db/forensic/`), `logs/`, `stdout.log` and `SHA256SUMS`. Mark fault injections from any script
+with `scripts/mark.sh fault_start "gap 50 blocks"` (uses `$RUN_DIR`).
+
+### What each run records
+
+**Database snapshots** (`FORENSIC_DUMP=1`, the default). `db/forensic/` holds, for each of the three databases
+(`audit`, `dao`, `ums`), a `pg_dump` in custom format and the row count of every table in the `public` schema:
+
+| Tag | Taken |
+|---|---|
+| `pre_reset` | before the reset, only with `--reset` |
+| `pre_run` | after the reset, just before the load |
+| `post_run` | after `POST_RUN_WAIT`, before telemetry stops |
+
+Files are named `<label>_<tag>.dump` and `<label>_<tag>.rowcounts.csv`. `versions.txt` records the `pg_dump` and
+server versions. Comparing the `pre_run` and `post_run` row counts shows which tables the load changed.
+
+To restore a snapshot into a scratch database (never into the live one), run it in the database's own container
+so `pg_restore` matches the server version. Container, database and user come from `DB_TARGETS`:
+
+```sh
+D=results/<exp>/<config>/run-NN_<UTC>/db/forensic
+docker exec <container> createdb -U <user> scratch_audit
+docker exec -i <container> pg_restore -U <user> -d scratch_audit --no-owner --no-privileges < $D/audit_pre_run.dump
+docker exec <container> psql -U <user> -d scratch_audit -c 'SELECT count(*) FROM transactions'
+docker exec <container> dropdb -U <user> scratch_audit
+```
+
+**Redacted service logs** (`SERVICE_LOGS=1`, the default). `logs/<container>.log` holds `docker logs --timestamps`
+output (stdout and stderr) for every container in `LOG_CONTAINERS`, from the start to the end of the run.
+Redaction happens in the pipe, so raw logs never touch the disk. Known secret values read from `SECRET_ENV_FILES`
+and common secret patterns (Alchemy/Infura keys, Bearer tokens, JWTs, credentials in URLs, `key=`/`token=`/
+`password=`/`secret=` assignments) become `<redacted>`. `logs/redaction_report.txt` gives the number of
+replacements per rule and container, never the values. After writing, the harness searches the logs for every
+known secret value; any hit deletes `logs/` and fails the run. `scripts/bundle_results.sh` repeats that check
+before packing.
+
+### Privacy
+
+- The database dumps contain account data and stay private. `scripts/bundle_results.sh` leaves `*.dump` files out
+  of the archive and writes `dist/forensic-dumps-<tag>.sha256` (SHA-256 and path of every dump), which is published
+  instead. Whoever holds a dump can check it with `shasum -a 256 -c forensic-dumps-<tag>.sha256` from the repository
+  root. The `SHA256SUMS` inside each archived run still lists its dumps, so verify an unpacked run with
+  `grep -v '\.dump$' SHA256SUMS | shasum -a 256 -c`.
+- Service logs are published only after redaction, that is, only in the redacted form the harness writes.
 
 ### Re-analysis of the version 1 data
 
