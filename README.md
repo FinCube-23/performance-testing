@@ -261,6 +261,23 @@ and no `--include-system-env-vars`. The access token lives for one day.
 python3 analysis/revision_analysis.py --root . --outdir reports/revision
 ```
 
+### Evidence explorer
+
+`explorer/index.html` is one self-contained page that guides a reader through the revision evidence: the story, every
+run (settings, charts, database snapshot row counts, checksums), the final series, the archived version 1 results, the
+hardware, an evidence guide, a map of the reviewer comments, a glossary and the reproduction steps. It needs no network,
+fonts or libraries, so it opens offline by double-clicking the file in any modern browser.
+
+It holds aggregated numbers and file fingerprints only, never log lines or database dump contents. Its links to raw
+files are relative paths (`../results/...`), so they work when the page sits next to `results/`, for example in the
+unpacked results archive. `results/` is not on GitHub, so on GitHub those links do not resolve.
+
+To rebuild it after the data or `analysis/explorer_content.py` changes (Python 3 standard library only):
+
+```sh
+python3 analysis/build_explorer.py        # prints "files N/N verified" for every run and writes explorer/index.html
+```
+
 ### Releasing
 
 See `RELEASING.md`. Raw run data goes to Zenodo (`scripts/bundle_results.sh`), not into git.
