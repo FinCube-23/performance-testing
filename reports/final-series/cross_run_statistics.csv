@@ -7,5 +7,5 @@ k6_p95_ms,k6 http_req_duration p95 (ms),5,110.2,15.886472,90.474339,129.925661
 host_cpu_peak,"peak host CPU, whole run (%)",5,60.904,7.396298,51.720283,70.087717
 host_cpu_peak_load_phase,"peak host CPU, load phase (%)",5,47.756,9.481916,35.982646,59.529354
 host_cpu_mean_load_phase,"mean host CPU, load phase (%)",5,34.942,7.991293,25.019499,44.864501
-latency_median_s,"per-transaction latency, median (s)",5,519.24,20.265562,494.076981,544.403019
-latency_p95_s,"per-transaction latency, p95 (s)",5,995.22,19.644516,970.828112,1019.611888
+latency_median_s,"per-transaction latency, median (s), DAO time",5,515.96,20.045398,491.07035,540.84965
+latency_p95_s,"per-transaction latency, p95 (s), DAO time",5,992.88,19.118499,969.141248,1016.618752

@@ -31,14 +31,25 @@ METRIC DEFINITIONS (every timestamp is UTC: the services and the databases run i
   confirmation_rate         audit_confirmed / iterations_sent.
   first_reference           earliest created_at in the audit table: the moment the Audit-Trail service accepted the
                             first transaction reference published by Kong.
-  confirmation_time (per tx) the earliest timestamp of a trace entry of the audit row with service
-                            "exchange.web3_event_hub.fanout" and status "completed" (the moment the confirmation
-                            event was published); if the row has no such entry, updated_at of the DAO proposal row
-                            with the same transaction hash (the DAO consumer sets it when it handles that event).
-                            The share taken from each source is in confirmation_time_from_trace / _from_dao.
+  confirmation_time (per tx) updated_at of the DAO `Proposal` row with the same transaction hash as the confirmed
+                            audit row. The DAO consumer sets it when it handles the confirmation event, and it is
+                            available for every confirmed row, so it is the single source used for all latency
+                            figures and for the time to the last confirmation. Rows without a DAO row are left out
+                            (count in confirmed_without_dao_row; 0 in the final series).
   time_to_last_confirmation_s  (latest confirmation_time) - first_reference, in seconds, rounded to 0.1 s.
   latency_median_s, latency_p95_s, latency_max_s   confirmation_time - audit created_at per transaction, in
                             seconds (rounded to 0.1 s); p95 = sorted(values)[int(0.95 * (n - 1))].
+  trace-derived reference    the audit row's trace entry with service "exchange.web3_event_hub.fanout" and status
+                            "completed" (earliest timestamp) is the time the confirmation event was published. The
+                            trace job (audit-trail-service cron sync-pending-transaction-traces) takes 100 rows every
+                            2 minutes in no defined order, so a row only has it once the job has reached the row
+                            (rows_with_trace / rows_without_trace, among confirmed rows).
+                            It is NOT used for the figures above; it is kept for reference as
+                            trace_last_confirmation_utc, trace_time_to_last_confirmation_s and trace_latency_median_s /
+                            _p95_s / _max_s (same formulas as above, rows with a trace only).
+  gap_trace_vs_dao_median_s, gap_trace_vs_dao_max_s   median and maximum of |trace time - DAO updated_at| in seconds
+                            (rounded to 0.01 s) over the confirmed rows that have both, i.e. how far the two
+                            sources differ.
   dao_with_onchain_id       DAO `Proposal` rows with proposal_onchain_id not empty and not 0.
   ums_with_onchain_id       UMS `onchain_verifications` rows with onchain_id not empty and not 0.
   ratio3_dao, ratio3_ums    dao_with_onchain_id (ums_with_onchain_id) / audit_confirmed, rounded to 6 decimals.
@@ -188,20 +199,22 @@ def analyse_load_run(num: int, folder: str) -> dict:
     ums = read_csv(os.path.join(folder, "db", "ums__onchain_verifications.csv"))
     conf = [r for r in audit if r["trx_status"] == "1"]
     dao_ts = {r["transaction_hash"].lower(): ts(r["updated_at"]) for r in dao}
-    pairs, from_trace, from_dao = [], 0, 0
+    pairs, trace_pairs, gaps = [], [], []  # (audit row, DAO confirmation time) / (audit row, trace time) / |gap| in s
     for r in conf:
-        c = conf_time(r)
-        if c:
-            from_trace += 1
-        else:
-            c = dao_ts.get(r["trx_hash"].lower())
-            from_dao += 1 if c else 0
-        if c:
-            pairs.append((r, c))
+        d = dao_ts.get(r["trx_hash"].lower())
+        t = conf_time(r)
+        if d:
+            pairs.append((r, d))
+        if t:
+            trace_pairs.append((r, t))
+        if d and t:
+            gaps.append(abs((t - d).total_seconds()))
     created = [ts(r["created_at"]) for r in audit]
     first = min(created) if created else None
     last = max(c for _, c in pairs) if pairs else None
     lat = sorted((c - ts(r["created_at"])).total_seconds() for r, c in pairs)
+    t_last = max(c for _, c in trace_pairs) if trace_pairs else None
+    t_lat = sorted((c - ts(r["created_at"])).total_seconds() for r, c in trace_pairs)
     hosts = host_rows(folder)
     ev = events(folder)
     cpu = [float(r["cpu_pct"]) for r in hosts]
@@ -219,10 +232,18 @@ def analyse_load_run(num: int, folder: str) -> dict:
         "k6_avg_ms": round(k6["http_req_duration"]["avg"], 1), "audit_rows": len(audit), "audit_confirmed": len(conf),
         "confirmation_rate": round(len(conf) / sent, 6), "first_reference_utc": str(first), "last_confirmation_utc": str(last),
         "time_to_last_confirmation_s": round((last - first).total_seconds(), 1) if pairs else math.nan,
-        "confirmation_time_from_trace": from_trace, "confirmation_time_from_dao": from_dao,
+        "confirmed_without_dao_row": len(conf) - len(pairs),
         "latency_median_s": round(st.median(lat), 1) if lat else math.nan,
         "latency_p95_s": round(lat[int(0.95 * (len(lat) - 1))], 1) if lat else math.nan,
         "latency_max_s": round(lat[-1], 1) if lat else math.nan,
+        "rows_with_trace": len(trace_pairs), "rows_without_trace": len(conf) - len(trace_pairs),
+        "gap_trace_vs_dao_median_s": round(st.median(gaps), 2) if gaps else math.nan,
+        "gap_trace_vs_dao_max_s": round(max(gaps), 2) if gaps else math.nan,
+        "trace_last_confirmation_utc": str(t_last),
+        "trace_time_to_last_confirmation_s": round((t_last - first).total_seconds(), 1) if trace_pairs else math.nan,
+        "trace_latency_median_s": round(st.median(t_lat), 1) if t_lat else math.nan,
+        "trace_latency_p95_s": round(t_lat[int(0.95 * (len(t_lat) - 1))], 1) if t_lat else math.nan,
+        "trace_latency_max_s": round(t_lat[-1], 1) if t_lat else math.nan,
         "dao_rows": len(dao), "dao_with_onchain_id": dao_id, "ratio3_dao": round(dao_id / nconf, 6),
         "ums_rows": len(ums), "ums_with_onchain_id": ums_id, "ratio3_ums": round(ums_id / nconf, 6),
         "unconfirmed": max(sent - len(conf), 0), "unconfirmed_in_audit": len(audit) - len(conf),
@@ -267,8 +288,8 @@ STAT_METRICS = [
     ("confirmation_rate", "confirmation rate"), ("ratio3_dao", "Ratio3 DAO"), ("ratio3_ums", "Ratio3 UMS"),
     ("time_to_last_confirmation_s", "time to last confirmation (s)"), ("k6_p95_ms", "k6 http_req_duration p95 (ms)"),
     ("host_cpu_peak", "peak host CPU, whole run (%)"), ("host_cpu_peak_load_phase", "peak host CPU, load phase (%)"),
-    ("host_cpu_mean_load_phase", "mean host CPU, load phase (%)"), ("latency_median_s", "per-transaction latency, median (s)"),
-    ("latency_p95_s", "per-transaction latency, p95 (s)"),
+    ("host_cpu_mean_load_phase", "mean host CPU, load phase (%)"), ("latency_median_s", "per-transaction latency, median (s), DAO time"),
+    ("latency_p95_s", "per-transaction latency, p95 (s), DAO time"),
 ]
 
 
