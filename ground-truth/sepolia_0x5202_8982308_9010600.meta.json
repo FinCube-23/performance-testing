@@ -1,0 +1,43 @@
+{
+  "blocks_in_range": 28293,
+  "calls_that_needed_a_retry": 2,
+  "chain_head_block_at_fetch": 12230508,
+  "chain_id": 11155111,
+  "client_versions": {
+    "http_client": "urllib (standard library)",
+    "node_client_web3_clientVersion": "reth/v2.10.0-f5192ac/x86_64-unknown-linux-gnu",
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "python": "3.9.6",
+    "python_implementation": "CPython",
+    "script": "scripts/fetch_ground_truth.py v1",
+    "script_sha256": "b48b00803c0926e112ed4d903389afe1f1e4729c12d1eff57722d1e51ac75b09"
+  },
+  "contract": "0x5202ca1edcbb5a8869d27ae02b5ec41f7f37facf",
+  "distinct_blocks_with_logs": 326,
+  "distinct_transactions": 2693,
+  "duplicates_blockNumber_logIndex": 0,
+  "eth_getLogs_calls": 2830,
+  "eth_getLogs_calls_this_session": 2830,
+  "fetch_finished_utc": "2026-11-28T14:24:36Z",
+  "fetch_started_utc": "2026-11-28T14:08:52Z",
+  "filter": "address only (no topics filter)",
+  "first_log_block": 8982349,
+  "from_block": 8982308,
+  "http_requests_this_session_including_setup_and_retries": 2836,
+  "last_log_block": 9010547,
+  "log_count": 2693,
+  "logs_by_topic0": {
+    "0xa7111a86c2f98a3baf7875ce595b4575567bb709a32769f65176d6e1cbed526e": 2693
+  },
+  "max_attempts_per_call": 8,
+  "method": "eth_getLogs",
+  "min_interval_s": 0.25,
+  "network": "ethereum-sepolia",
+  "output_file": "sepolia_0x5202_8982308_9010600.jsonl",
+  "output_sha256": "897c57712b15774e83c3c50fbd83517a9f2cd8fdf9842ff7543f90991747d6f0",
+  "rpc_host": "eth-sepolia.g.alchemy.com",
+  "rpc_provider": "Alchemy",
+  "to_block": 9010600,
+  "window_blocks": 10,
+  "windows": 2830
+}
