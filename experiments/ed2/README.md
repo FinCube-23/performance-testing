@@ -168,3 +168,33 @@ events, runs that timed out, runs with high `false_admissions` — all are inclu
 Failed attempts (exit code ≠ 0) are kept in `results/` with their exit code recorded in
 `manifest.json`. They are listed in the analysis report and in this document's post-run addendum.
 They are **never deleted**.
+
+## Series deviations
+
+Recorded after the 40-run series (`results/ed2/`, 4 configurations x 10 seeds, performed with the
+commits `b1b3344` and `fc30b78e`, `allow_dirty` false). All 40 runs exited 0 and settled. No run was
+repeated or excluded under the run-repetition rules above; every run below is included in the analysis as-is.
+
+**1. `t1-rpc-only` run 2 (`run-02_20261129T125738Z`): `telemetry/docker_stats.jsonl` appended to after hashing.**
+`shasum -a 256 -c SHA256SUMS` fails for this one file today. The file's last write (19:04:52 local) is one second
+after `SHA256SUMS` and `manifest.json` (19:04:51), which is consistent with the Docker stats sampler appending a
+final line after the checksums were computed (the file ends with a line stamped 13:04:50Z). The series log recorded
+"SHA256SUMS ok" for this run at the time, so the mismatch was seen only on re-verification. All other files in the
+folder, including the result files (`db/`, `events.csv`, `replay_events.csv`, `proxy_metrics.json`, the logs and
+`manifest.json`), verify. The file was not edited. The analysis reports the run with `checksums_ok=False`.
+Telemetry is not an input to any registered metric.
+
+**2. `t1-rpc-only` run 3: large `quorum_shortfall_canonical` count and slow tail.** 497 keys went to the canonical lookup
+after the hold expired, against 161-285 in the other nine runs (237 in the pilot): 165 gap events and 332
+`unannounced_loss` events. Proxy queue wait was 591 s (others 170-341 s) and the slowest gap recovery was 129.4 s
+(others 52-87 s). No 429s, no retries, all 2,693 keys admitted. Consistent with a larger number of events lost during
+the WebSocket reconnect backoff in that seed; this was not investigated further.
+
+**3. `t1-dual-source` run 5: gap recovery of 16.0 s.** `rec_gap_median`, `rec_gap_p95` and the maximum are all 16.0 s
+(161 gap events admitted by quorum), against medians of 1.7-6.5 s in the other nine runs. `unannounced_loss` is 0 in
+this run (as in `t1-rpc-only` run 5, same seed). The cause was not investigated.
+
+**Also visible in the series, not deviations.** The gap holds 108-180 logs depending on the seed (108 in the
+pilot), so `gap_via_*` counts vary by seed and are identical across the two Test 1 configurations for the same seed.
+In `t2-q1`, 126-131 of the 135 corrupted events are falsely admitted per run; in the others the correct digest
+arrived first (`flag_on_correct`), as in the pilot.
