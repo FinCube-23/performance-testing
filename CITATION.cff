@@ -4,7 +4,7 @@ title: "FinCube performance testing: k6 scripts, fault-injection harness and run
 version: "2.0.0"
 doi: "TODO: reserved Zenodo version DOI"
 date-released: "TODO: YYYY-MM-DD"
-license: "TODO"
+license: MIT
 repository-code: "https://github.com/FinCube-23/performance-testing"
 authors:
   - given-names: "Md Ariful"
