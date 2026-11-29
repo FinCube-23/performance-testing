@@ -8,6 +8,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 [[ -f "$HERE/experiments.env" ]] && source "$HERE/experiments.env"
+[[ -n "${RUN_OVERRIDES:-}" ]] && { source "$RUN_OVERRIDES" || exit 2; }   # one experiment's own tables, see run_experiment.sh
 : "${DB_TARGETS:?set DB_TARGETS in experiments.env}"
 
 psqlc() { # container db user sql

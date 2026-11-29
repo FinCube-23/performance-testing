@@ -9,6 +9,9 @@
 #        --summary-export '$RUN_DIR/k6_summary.json' --out csv='$RUN_DIR/k6.csv.gz' test-methods/onchain-sync.js
 #   ($RUN_DIR inside single quotes is expanded by this script.)
 #
+# RUN_OVERRIDES=/path/to/file.env: sourced after experiments.env (also by db_tools.sh and service_logs.sh), so one experiment
+# can set its own EXPORT_TABLES_*, RESET_TABLES_*, TOKEN_FILE, LOG_CONTAINERS and SECRET_EXTRA_NAMES.
+#
 # API token: if TOKEN_FILE is set and readable (create it with scripts/get_token.sh), the command runs with
 # BEARER_TOKEN from it. The run refuses to start when the token expires in less than 60 minutes. The value is never
 # printed or stored; manifest.json records only "token_file_used": true or false.
@@ -18,7 +21,8 @@
 # needs it. Fix it with scripts/setup_fixtures.sh. Runs that need no token or organization set FIXTURE_CHECK=0.
 #
 # Creates results/<exp>/<config>/run-<NN>_<UTC>/ containing
-#   manifest.json        experiment, config, run, seed, command, start/end, exit code, git commits
+#   manifest.json        experiment, config, run, seed, command, start/end, exit code, git commits, and "params"
+#                        from manifest_extra.json when the command wrote one
 #   machine/             machine_info.txt (no serials or UUIDs)
 #   telemetry/           host.csv, docker_stats.jsonl, thermal.log, macmon.jsonl (if available)
 #   events.csv           markers (run_start, load_end, post_wait_end, faults via scripts/mark.sh)
@@ -31,6 +35,8 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [[ -f "$ROOT/experiments.env" ]] && source "$ROOT/experiments.env"
+# RUN_OVERRIDES: a file sourced after experiments.env, for one experiment's own settings (tables, token, log containers).
+if [[ -n "${RUN_OVERRIDES:-}" ]]; then source "$RUN_OVERRIDES" || exit 2; export RUN_OVERRIDES; fi
 export PERF_DIR="$ROOT" FINCUBE_DIR="${FINCUBE_DIR:-}"
 
 FORENSIC_DUMP="${FORENSIC_DUMP:-1}"   # 1 = database snapshots before and after the run
@@ -124,8 +130,8 @@ fi
 "$ROOT/scripts/telemetry.sh" stop "$RUN_DIR"; trap - EXIT INT TERM
 
 python3 - "$RUN_DIR/manifest.json" <<EOF
-import json, sys
-json.dump({
+import json, os, sys
+manifest = {
   "experiment": "$EXP", "config": "$CONFIG", "run": int("$RUN"), "seed": "$SEED",
   "start_utc": "$START", "end_utc": "$END", "post_run_wait_s": int("$WAIT"), "exit_code": int("$CODE"),
   "command": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "${CMDLINE[@]}"),
@@ -133,7 +139,12 @@ json.dump({
   "allow_dirty": "${ALLOW_DIRTY:-0}" == "1",
   "token_file_used": "$TOKEN_FILE_USED" == "true",
   "env": {k: v for k, v in {"SAMPLE_INTERVAL": "${SAMPLE_INTERVAL:-1}", "DOCKER_INTERVAL": "${DOCKER_INTERVAL:-2}", "FORENSIC_DUMP": "$FORENSIC_DUMP", "SERVICE_LOGS": "$SERVICE_LOGS", "FIXTURE_CHECK": "$FIXTURE_CHECK"}.items()},
-}, open(sys.argv[1], "w"), indent=2)
+}
+# An experiment's own parameters: the command writes them to $RUN_DIR/manifest_extra.json (no secrets).
+extra = os.path.join(os.path.dirname(sys.argv[1]), "manifest_extra.json")
+if os.path.exists(extra):
+    manifest["params"] = json.load(open(extra))
+json.dump(manifest, open(sys.argv[1], "w"), indent=2)
 EOF
 ( cd "$RUN_DIR" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 $(command -v shasum >/dev/null && echo "shasum -a 256" || echo sha256sum) > SHA256SUMS )
 echo "run saved: $RUN_DIR (exit $CODE)"

@@ -20,6 +20,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 [[ -f "$HERE/experiments.env" ]] && source "$HERE/experiments.env"
+[[ -n "${RUN_OVERRIDES:-}" ]] && { source "$RUN_OVERRIDES" || exit 2; }   # one experiment's own log containers, see run_experiment.sh
 export SECRET_ENV_FILES="${SECRET_ENV_FILES:-}"
 export SECRET_EXTRA_NAMES="${SECRET_EXTRA_NAMES:-}"
 REDACT="$HERE/scripts/redact_logs.py"
