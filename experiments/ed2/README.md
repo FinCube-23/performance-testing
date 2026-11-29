@@ -35,8 +35,12 @@ The proxy runs as a container on the compose network; `run_one.sh` starts and st
 
 ## Pre-registration
 
-This section was committed before any pilot or series run. It records exactly what will be measured,
-how results will be reported, and the only conditions under which a run is repeated.
+This section records exactly what will be measured, how results will be reported, and the only
+conditions under which a run is repeated. It was written before the four-configuration pilot with the
+canonical proxy (`results/ed2-pilot/`) but committed together with that pilot's outputs, so the git
+history does not show it as earlier than the pilot; earlier pilot runs of the replay setup without the
+proxy also exist. No series run (`results/ed2/`) has been made. Changes after the pilot are listed in
+Addendum 1 at the end of this section.
 
 ### Primary metrics
 
@@ -59,7 +63,7 @@ Positive `rec_gap_median` difference means dual-source is slower; negative means
 |---|---|
 | `false_admissions` | Admitted keys whose digest differs from the ground truth |
 | `false_or_flagged` | Union of false admissions and `conflict_after_admit` flags |
-| `conflicts_detected` | Keys that entered CONFLICT state |
+| `conflicts_detected` | Keys that entered CONFLICT state (split into two metrics in Addendum 1) |
 
 Paired comparison: `t2-q2` minus `t2-q1`.
 
@@ -98,6 +102,50 @@ For paired differences:
 **Settled vs timed-out runs**: a run that reaches `settle.timeout_s` without all keys leaving
 OBSERVED/CONFLICT is recorded as `settle_status=timeout`. It counts as a completed run with its
 outcome recorded; it is NOT treated as a failure and does NOT trigger repetition.
+
+### Addendum 1: split of `conflicts_detected` and gap timing (added after the pilot, before the full series)
+
+Added on 2026-11-29, after the four-configuration pilot (`results/ed2-pilot/`, seed 1001, run 1 of each
+configuration) and before any series run. The pilot showed that `conflicts_detected` mixes two different
+causes, so it is split. The analysis script reports `conflicts_detected` as the sum of the two parts;
+nothing else in the pre-registration changes.
+
+**Two definitions**
+
+- `digest_conflicts`: keys that entered CONFLICT because two sources reported different digests for the
+  same EventKey (a corrupted or inconsistent notification).
+- `quorum_shortfall_canonical`: keys that entered CONFLICT because the hold timeout (`DORI_HOLD_MS`)
+  expired with fewer than q agreeing sources, and went to the canonical lookup (the missed-notification
+  path). All observations of such a key agree on one digest.
+
+**How the observer distinguishes them.** The state does not: both causes move a key from OBSERVED to
+CONFLICT and set `conflict_at`; `dori_events` has no reason column. The two code paths are
+`reconciler.service.ts:239-262` (digest differs; `reason: 'digest_conflict'`, metric `conflict`) and
+`reconciler.service.ts:357-374` (hold expired below q; `reason: 'hold_expired'`, metric `hold_expired`),
+in FinCube's `backend/audit-trail-service/src/dori/`. The reason exists only in the in-memory state-change
+event, the `state_change` line of the observer's stdout (whose `eventKey` is redacted in the saved log)
+and the two metric counters. The analysis therefore classifies each key from the database: a key with
+`conflict_at` set is a `digest_conflict` if its non-removed `dori_observations` hold at least two distinct
+digests, and a `quorum_shortfall_canonical` if they hold one. It cross-checks the totals against the log
+(`digest_conflicts_logged`, `hold_expired`) and prints a warning when they differ. The two can differ only
+if a dissenting digest arrives after the hold expired, while the key is still in CONFLICT.
+
+**Primary metrics changed.** Test 2: `conflicts_detected` is replaced by `digest_conflicts`. Test 1:
+`quorum_shortfall_canonical` is reported next to `canonical_calls`. Pilot check, all as expected:
+`t1-rpc-only` 0 digest conflicts and 237 shortfalls (108 gap events plus 129 `unannounced_loss` events);
+`t2-q2` 135 digest conflicts and 0 shortfalls.
+
+**New secondary metrics (time per event, seconds, reported as n, mean, median, p95, max per run).** The
+origin is the instant the replay head passed the event's block, as for recovery time.
+
+- Test 1, per gap event: `gap_first_backfill_obs_s` (first `getlogs` observation), `gap_admission_s`
+  (admission, equal to the recovery time) and `gap_admission_minus_backfill_s` (their difference).
+- Test 2, per corrupted event: `time_to_correct_admission_s`, only for events admitted with the
+  ground-truth digest (a corrupted event admitted with the wrong digest, or not admitted, has no value; `n`
+  counts the correct ones).
+
+These metrics are secondary and exploratory: they were chosen after seeing the pilot, so they are not
+confirmatory.
 
 ### Run-repetition rules
 

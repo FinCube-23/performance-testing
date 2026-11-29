@@ -33,11 +33,19 @@ Per-run metrics (one row per run, ed2_runs.csv). "Admission" = a row of dori_adm
   flag_on_correct            flagged admissions whose digest is right (a dissent against a correct admission)
   false_or_flagged           keys that are false admissions or flagged: the union of the two, no double counting
   phantom_admissions         admissions of a key that is not a ground-truth key (expected 0)
-  conflicts_detected         keys that entered CONFLICT (dori_events.conflict_at is set); conflict_after_admit is
-                             a different event and not included here
-  conflicts_logged           state_change lines to CONFLICT in the observer's stdout (cross-check of the above)
-  hold_expired               state_change lines with reason hold_expired (a key seen by fewer than q sources for
-                             DORI_HOLD_MS, sent to the canonical lookup: the missed-notification path)
+  conflicts_detected         keys that entered CONFLICT (dori_events.conflict_at is set) = digest_conflicts +
+                             quorum_shortfall_canonical; conflict_after_admit is a different event, not included
+  digest_conflicts           keys that entered CONFLICT because two sources reported different digests. The observer
+                             stores one CONFLICT state for both causes and no reason column (the reason is only in the
+                             state_change log line, whose eventKey is redacted), so the script classifies each key from
+                             dori_observations: conflict_at set and at least 2 distinct digests among its non-removed
+                             observations
+  quorum_shortfall_canonical keys that entered CONFLICT with all observations agreeing on one digest: the hold timeout
+                             (DORI_HOLD_MS) expired with fewer than q agreeing sources and the key went to the canonical
+                             lookup (the missed-notification path). conflict_at set and exactly 1 distinct digest
+  conflicts_logged           state_change lines to CONFLICT in the observer's stdout (cross-check of conflicts_detected)
+  digest_conflicts_logged    of those, lines with reason digest_conflict (cross-check of digest_conflicts)
+  hold_expired               state_change lines with reason hold_expired (cross-check of quorum_shortfall_canonical)
   via_quorum, via_canonical  admissions by path
   canonical_calls            eth_getTransactionReceipt calls the observer made. The database records the call in
                              dori_events.attempts when it failed (no receipt, RPC error) and when it ended in
@@ -53,6 +61,15 @@ clock_offset_s (below) is reported to show any skew.
   rec_gap_{n,mean,median,p95,max}   over admitted events whose block lies inside the gap window (Test 1 only)
   rec_faulty_*                      over events the replay server corrupted (Test 2 only)
   gap_logs, gap_admitted, gap_missed, gap_via_canonical, gap_via_quorum   the gap window's own counts
+  gap_first_backfill_obs_s_*        (Test 1) per gap event: observed_at of its first getlogs observation minus the instant
+                                    the replay head passed its block (same origin as recovery time); _n, _mean, _median,
+                                    _p95, _max over the gap events that have a getlogs observation
+  gap_admission_s_*                 (Test 1) per gap event: admitted_at minus the same origin (equals the recovery time)
+  gap_admission_minus_backfill_s_*  (Test 1) per gap event: admission_s - first_backfill_obs_s, the time the observer
+                                    spent between the first backfill observation and the admission
+  time_to_correct_admission_s_*     (Test 2) per corrupted event: admitted_at minus the head-passed instant, only for
+                                    events admitted with the ground-truth digest; corrupted events admitted with the
+                                    wrong digest, or not admitted, have no value (n counts the correct ones)
   unannounced_loss                  (Test 1) secondary metric: logs outside the gap window that the WebSocket also
                                     missed because the socket was down during reconnect backoff. The getlogs backfill
                                     triggered by the gap callback covers them (same code path as gap events, just
@@ -333,13 +350,19 @@ def analyse_run(run_dir, gt, config, run):
     out["flag_on_correct"] = int((g["digest_ok"] & g["cad"]).sum())
     out["false_or_flagged"] = int((g["false_adm"] | g["cad"]).sum())
     out["conflicts_detected"] = int(g["event_conflict_at"].notna().sum())
+    live = obs[~obs["removed"].astype(str).str.lower().isin(["t", "true", "1"])]
+    n_digests = live.groupby("event_key")["digest"].nunique().rename("n_digests")
+    g = g.merge(n_digests, left_on="key", right_index=True, how="left")
+    entered = g["event_conflict_at"].notna()
+    out["digest_conflicts"] = int((entered & (g["n_digests"] >= 2)).sum())
+    out["quorum_shortfall_canonical"] = int((entered & (g["n_digests"] < 2)).sum())
     out["via_quorum"] = int((g["via"] == "quorum").sum())
     out["via_canonical"] = int((g["via"] == "canonical").sum())
     out["rejected_canonical"] = int(g["reject_reason"].isin(CANONICAL_REJECT_REASONS).sum())
     out["canonical_calls"] = int(g["attempts"].fillna(0).sum()) + out["via_canonical"]
 
     # the observer's own account (stdout JSON lines)
-    n_conflict_log = n_hold = 0
+    n_conflict_log = n_hold = n_digest_log = 0
     stdout = os.path.join(run_dir, "observer_stdout.log")
     if os.path.exists(stdout):
         with open(stdout, encoding="utf-8", errors="replace") as fh:
@@ -354,7 +377,10 @@ def analyse_run(run_dir, gt, config, run):
                     n_conflict_log += 1
                     if r.get("reason") == "hold_expired":
                         n_hold += 1
+                    elif r.get("reason") == "digest_conflict":
+                        n_digest_log += 1
     out["conflicts_logged"] = n_conflict_log
+    out["digest_conflicts_logged"] = n_digest_log
     out["hold_expired"] = n_hold
 
     out.update(stats(g["recovery_s"], "rec_all"))
@@ -388,6 +414,25 @@ def analyse_run(run_dir, gt, config, run):
         out["gap_ws_observed"] = int(g.loc[g["in_gap"], "key"].isin(ws_keys).sum())
     else:
         out["unannounced_loss"] = out["gap_ws_observed"] = None
+    first_gl = obs[obs["source"] == "getlogs"].groupby("event_key")["observed_at"].min().rename("first_gl")
+    g = g.merge(first_gl, left_on="key", right_index=True, how="left")
+    g["first_backfill_obs_s"] = np.where(g["first_gl"].notna(),
+                                         g["first_gl"].astype("int64") / 1e9 - g["head_passed_unix"], np.nan)
+    g["admission_s"] = g["recovery_s"]
+    g["admission_minus_backfill_s"] = g["admission_s"] - g["first_backfill_obs_s"]
+    g["time_to_correct_admission_s"] = np.where(g["corrupted"] & g["digest_ok"], g["recovery_s"], np.nan)
+    if p["fault"] == "gap":
+        gapev = g[g["in_gap"]]
+        out.update(stats(gapev["first_backfill_obs_s"], "gap_first_backfill_obs_s"))
+        out.update(stats(gapev["admission_s"], "gap_admission_s"))
+        out.update(stats(gapev["admission_minus_backfill_s"], "gap_admission_minus_backfill_s"))
+    else:
+        for pre in ("gap_first_backfill_obs_s", "gap_admission_s", "gap_admission_minus_backfill_s"):
+            out.update(stats([], pre))
+    if p["fault"] == "corrupt":
+        out.update(stats(g["time_to_correct_admission_s"], "time_to_correct_admission_s"))
+    else:
+        out.update(stats([], "time_to_correct_admission_s"))
     firsts = obs.groupby("event_key")["observed_at"].min().rename("first_obs")
     g = g.merge(firsts, left_on="key", right_index=True, how="left")
     d0 = g["first_obs"].astype("int64") / 1e9 - g["head_passed_unix"]
@@ -418,7 +463,8 @@ def analyse_run(run_dir, gt, config, run):
         out["proxy_queue_wait_s"] = out["proxy_rpc_s"] = None
 
     ev = g[["key", "block", "log_index", "admitted", "via", "digest_ok", "false_adm", "cad", "recovery_s", "in_gap",
-            "corrupted", "action"]].copy()
+            "corrupted", "action", "first_backfill_obs_s", "admission_s", "admission_minus_backfill_s",
+            "time_to_correct_admission_s"]].copy()
     ev.insert(0, "run", run)
     ev.insert(0, "config", config)
     return out, ev
@@ -556,7 +602,7 @@ def fig_counts(runs, matrix, out):
               ("t1", "canonical_calls", "Test 1: canonical lookups"),
               ("t1", "rec_gap_median", "Test 1: median gap recovery (s)"),
               ("t2", "false_admissions", "Test 2: false admissions"),
-              ("t2", "conflicts_detected", "Test 2: conflicts detected"),
+              ("t2", "digest_conflicts", "Test 2: digest conflicts"),
               ("t2", "canonical_calls", "Test 2: canonical lookups")]
     fig, axes = plt.subplots(2, 3, figsize=(10.5, 6))
     for ax, (test, col_name, title) in zip(axes.ravel(), panels):
@@ -591,7 +637,8 @@ def fig_counts(runs, matrix, out):
 def fig_paired(pairs, out):
     plt = style()
     show = [("missed_events", "missed events"), ("false_admissions", "false admissions"),
-            ("conflicts_detected", "conflicts detected"), ("canonical_calls", "canonical lookups"),
+            ("digest_conflicts", "digest conflicts"),
+            ("quorum_shortfall_canonical", "quorum shortfall to canonical"), ("canonical_calls", "canonical lookups"),
             ("rec_all_median", "median recovery, all events (s)"),
             ("rec_gap_median", "median recovery, gap events (s)")]
     tests = sorted(pairs["test"].unique()) if len(pairs) else []
@@ -646,9 +693,14 @@ def main():
         row, ev = analyse_run(d, gt, cfg, run)
         runs_rows.append(row)
         ev_frames.append(ev)
-        print("%-15s run %2d: admitted %d/%d, missed %d, false %d, conflicts %d" % (
+        print("%-15s run %2d: admitted %d/%d, missed %d, false %d, digest_conflicts %d, shortfall %d" % (
             cfg, run, row["admitted"], row["n_gt"], row["missed_events"], row["false_admissions"],
-            row["conflicts_detected"]))
+            row["digest_conflicts"], row["quorum_shortfall_canonical"]))
+        if (row["digest_conflicts"] != row["digest_conflicts_logged"]
+                or row["quorum_shortfall_canonical"] != row["hold_expired"]):
+            print("WARNING: %s run %d: database classification (%d/%d) differs from the log (%d/%d)" % (
+                cfg, run, row["digest_conflicts"], row["quorum_shortfall_canonical"],
+                row["digest_conflicts_logged"], row["hold_expired"]), file=sys.stderr)
     runs = pd.DataFrame(runs_rows)
     events = pd.concat(ev_frames, ignore_index=True)
 
