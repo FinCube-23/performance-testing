@@ -308,6 +308,8 @@ def collect_runs() -> list[dict]:
     runs = []
     for mf in sorted((ROOT / "results").glob("*/*/run-*/manifest.json")):
         run = mf.parent
+        if mf.parent.parent.parent.name.startswith("ed2"):
+            continue  # ED-2 runs have their own section (collect_ed2): no per-run telemetry is embedded
         man = json.loads(mf.read_text())
         t0 = ts(man["start_utc"])
         events = read_csv(run / "events.csv")
@@ -342,6 +344,80 @@ def collect_reports() -> dict:
     return out
 
 
+# ---------------------------------------------------------------- ED-2
+
+ED2_RESULTS = ROOT / "results" / "ed2"
+ED2_REPORTS = ROOT / "reports" / "ed2"
+ED2_RUN_FIELDS = ("config", "test", "run", "seed", "settle_status", "rec_gap_median", "rec_gap_n", "gap_logs",
+                  "gap_first_backfill_obs_s_median", "gap_admission_s_median", "false_admissions",
+                  "digest_conflicts", "corrupted_logs", "quorum_shortfall_canonical", "unannounced_loss")
+
+
+def _median(v):
+    return statistics.median(v) if v else None
+
+
+def ed2_recompute(run: Path, man: dict) -> dict:
+    """Recompute two headline numbers from the run folder with code that does not import ed2_analysis.
+
+    Test 1: median recovery time of the gap events = admitted_at minus the instant the replay head passed the
+    event's block, for every replayed log whose block lies in the gap window (replay_events.csv joined to the
+    admissions through dori_events on block and log index).
+    Test 2: false admissions = admissions whose digest differs from the digest the getlogs source reported for
+    the same EventKey (getlogs serves the true log; ed2_analysis checks this independently with Keccak)."""
+    out = {}
+    events = {r["event_key"]: (int(r["block_number"]), int(r["log_index"])) for r in read_csv(run / "db" / "audit__dori_events.csv")}
+    adm = {r["event_key"]: r for r in read_csv(run / "db" / "audit__dori_admissions.csv")}
+    p = man["params"]
+    if p.get("fault") == "gap":
+        lo, hi = int(p["gap_from"]), int(p["gap_to"])
+        by_pos = {pos: k for k, pos in events.items()}
+        rec = []
+        for r in read_csv(run / "replay_events.csv"):
+            b, i = int(r["blockNumber"]), int(r["logIndex"])
+            if lo <= b <= hi:
+                a = adm.get(by_pos.get((b, i)))
+                if a:
+                    rec.append(ts(a["admitted_at"]).timestamp() - float(r["head_passed_unix"]))
+        out.update(kind="rec_gap_median", value=_median(rec), n=len(rec))
+    else:
+        truth = {}
+        for r in read_csv(run / "db" / "audit__dori_observations.csv"):
+            if r["source"] == "getlogs" and r["removed"] != "t":
+                truth[r["event_key"]] = r["digest"]
+        out.update(kind="false_admissions", value=sum(1 for k, a in adm.items() if truth.get(k) not in (None, a["digest"])),
+                   n=len(adm))
+    return out
+
+
+def collect_ed2() -> dict:
+    runs_csv = {(r["config"], int(r["run"])): r for r in read_csv(ED2_REPORTS / "ed2_runs.csv")}
+    rows, checks = [], []
+    for mf in sorted(ED2_RESULTS.glob("*/run-*/manifest.json")):
+        run = mf.parent
+        man = json.loads(mf.read_text())
+        sums = checksums(run)
+        bad = [f for f in sums.get("files", []) if f["status"] != "ok"]
+        rep = runs_csv[(man["config"], int(man["run"]))]
+        rc = ed2_recompute(run, man)
+        reported = float(rep["rec_gap_median" if rc["kind"] == "rec_gap_median" else "false_admissions"])
+        rc.update(config=man["config"], run=man["run"], reported=reported,
+                  diff=abs(rc["value"] - reported) if rc["value"] is not None else None)
+        checks.append(rc)
+        if rc["diff"] is None or rc["diff"] > 1e-3:
+            print(f"  WARNING recompute differs: {man['config']} run {man['run']}: {rc}", file=sys.stderr)
+        rows.append({"config": man["config"], "run": man["run"], "seed": man.get("seed"), "exit_code": man.get("exit_code"),
+                     "settle": rep["settle_status"], "folder": str(run.relative_to(ROOT)),
+                     "allow_dirty": man.get("allow_dirty"), "commits": {k: v[:8] for k, v in man.get("commits", {}).items()},
+                     "listed": sums.get("listed"), "ok": sums.get("ok"),
+                     "bad": [{"path": f["path"], "status": f["status"]} for f in bad]})
+    return {"runs": rows, "recompute": checks,
+            "runs_csv": [{k: r.get(k) for k in ED2_RUN_FIELDS} for r in read_csv(ED2_REPORTS / "ed2_runs.csv")],
+            "summary": read_csv(ED2_REPORTS / "ed2_config_summary.csv"),
+            "paired": read_csv(ED2_REPORTS / "ed2_paired_differences.csv"),
+            "figures": [str(p.relative_to(ROOT)) for p in sorted(ED2_REPORTS.glob("*.pdf"))]}
+
+
 def git_info() -> dict:
     import subprocess
     try:
@@ -361,6 +437,7 @@ def main() -> None:
         "repo": git_info(),
         "runs": collect_runs(),
         "reports": collect_reports(),
+        "ed2": collect_ed2(),
         "content": content.CONTENT,
     }
     blob = json.dumps(data, separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")

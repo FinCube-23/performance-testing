@@ -304,7 +304,32 @@ REPRODUCE = {
     ],
 }
 
+ED2 = {
+    "intro": "Two fault tests of the DORI observer, run on replayed Sepolia logs at 100 blocks per second: a missed "
+             "notification (a WebSocket gap, RPC-only against dual-source) and source disagreement (corrupted "
+             "notifications, quorum 1 against quorum 2). Four configurations, ten seeds each, 40 runs.",
+    "checksum_note": "t1-rpc-only run 2 fails the SHA-256 check on telemetry/docker_stats.jsonl alone. That file was "
+                     "written one second after SHA256SUMS (the Docker stats sampler appended a last line after "
+                     "hashing); the series log recorded the check as passing at the time. All result files in the "
+                     "folder, including db/, events.csv, replay_events.csv and proxy_metrics.json, verify. Nothing "
+                     "was edited and the run is kept in every statistic.",
+    "outliers": [
+        "t1-rpc-only run 3: 497 keys went to the canonical lookup after the hold expired (161 to 285 in the other "
+        "nine runs; 237 in the pilot), 332 of them outside the gap window. At the proxy's 5 requests per second, "
+        "497 lookups need about 99 s to drain, consistent with the slowest gap recovery of 129 s and a queue wait "
+        "of 591 s. No 429s and no retries.",
+        "t1-dual-source run 5: all 161 gap events were admitted by quorum at 16.0 s (median, p95 and maximum "
+        "alike), against medians of 1.7 to 6.5 s in the other nine runs. The cause was not investigated.",
+    ],
+    "context": "The observer holds a key for 30 s (DORI_HOLD_MS=30000) waiting for a second source. Without one "
+               "(RPC-only), a gap event waits for the hold to expire and then goes to the canonical lookup, which the "
+               "proxy limits to 5 requests per second and queues rather than refuses. That is why the RPC-only gap "
+               "recovery is about 46 s and depends on how many keys are queued. With a second source the quorum "
+               "forms in a few seconds and the canonical endpoint is not called. No request was refused in any run.",
+    "readme": "../experiments/ed2/README.md#series-deviations",
+}
+
 CONTENT = {"status_date": STATUS_DATE, "project": PROJECT, "audiences": AUDIENCES, "story": STORY,
            "experiments": EXPERIMENTS, "reviewers": REVIEWERS, "artifacts": ARTIFACTS, "scenarios": SCENARIOS,
            "custody": CUSTODY, "glossary": [dict(zip(("term", "meaning", "here"), g)) for g in GLOSSARY],
-           "reproduce": REPRODUCE}
+           "reproduce": REPRODUCE, "ed2": ED2}

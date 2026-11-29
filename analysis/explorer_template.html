@@ -216,7 +216,7 @@ const containerColor = (() => { const seen = {}; let i = 0; return n => seen[n] 
 /* ---------------------------------------------------------------- views */
 const VIEWS = [
   ["", "Overview"], ["story", "The story"], ["experiments", "Experiments"],
-  ["series", "Series results"], ["archived", "Archived results"], ["hardware", "Hardware"],
+  ["series", "Series results"], ["ed2", "ED-2 fault tests"], ["archived", "Archived results"], ["hardware", "Hardware"],
   ["evidence", "Evidence guide"], ["reviewers", "Reviewer comments"], ["glossary", "Glossary"], ["reproduce", "Reproduce"],
 ];
 
@@ -342,6 +342,88 @@ function viewSeries() {
   <p class="small">Figures: ${(D.reports["final-series_figures"] || []).map(f => `<a href="../${esc(f)}">${esc(f.split("/").pop())}</a>`).join(", ")}</p>`;
 }
 
+/* ---------------------------------------------------------------- ED-2 */
+const E2 = D.ed2, E2C = C.ed2;
+const sig = v => v == null || v === "" || isNaN(+v) ? "–" : String(+(+v).toPrecision(4));
+const E2CFG = {"t1-rpc-only": "RPC-only", "t1-dual-source": "dual-source", "t2-q1": "q = 1", "t2-q2": "q = 2"};
+const sumRow = (cfg, m) => E2.summary.find(r => r.config === cfg && r.metric === m);
+function e2Summary(cfgs, metrics) {
+  return `<div class="wrap"><table><thead><tr><th rowspan="2">Metric</th>${cfgs.map(c => `<th colspan="3">${E2CFG[c]} (n = ${sumRow(c, metrics[0])?.n})</th>`).join("")}</tr>
+  <tr>${cfgs.map(() => `<th class="n">mean</th><th class="n">SD</th><th class="n">95% CI</th>`).join("")}</tr></thead><tbody>
+  ${metrics.map(m => `<tr><td class="mono small">${esc(m)}</td>${cfgs.map(c => { const r = sumRow(c, m); return r ? `<td class="n">${sig(r.mean)}</td><td class="n">${sig(r.sd)}</td><td class="n">${sig(r.ci95_low)} to ${sig(r.ci95_high)}</td>` : `<td class="n" colspan="3">–</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+function e2Paired(test, metrics) {
+  const rows = metrics.map(m => E2.paired.find(r => r.test === test && r.metric === m)).filter(Boolean);
+  return `<div class="wrap"><table><thead><tr><th>Metric</th><th>Difference</th><th class="n">pairs</th><th class="n">mean diff</th><th class="n">SD</th><th class="n">95% CI</th><th class="n">t-test p</th><th class="n">Wilcoxon p</th></tr></thead><tbody>
+  ${rows.map(r => `<tr><td class="mono small">${esc(r.metric)}</td><td class="small">${esc(E2CFG[r.second])} minus ${esc(E2CFG[r.first])}</td><td class="n">${r.n_pairs}</td><td class="n">${sig(r.mean_diff)}</td><td class="n">${sig(r.sd_diff)}</td><td class="n">${sig(r.ci95_low)} to ${sig(r.ci95_high)}</td><td class="n">${r.t_test_p === "" ? "–" : (+r.t_test_p).toExponential(2)}</td><td class="n">${r.wilcoxon_p === "" ? "–" : (+r.wilcoxon_p).toExponential(2)}</td></tr>`).join("")}</tbody></table></div>
+  <p class="small muted">A dash means the statistic is not defined: all differences are zero (t-test) or are zero or fewer than 5 pairs (Wilcoxon). With 10 pairs the smallest exact two-sided Wilcoxon p is 0.00195.</p>`;
+}
+/* Per-run dots by category, with the mean as a bar. cats: [{label, color, values:[{run, v}]}]. */
+function runDots(cats, yLabel, yFmt = v => fmt(v, v < 10 ? 1 : 0), mark = {}) {
+  const W = 680, H = 260, L = 58, R = 12, T = 12, B = 54, iw = W - L - R, ih = H - T - B;
+  const vals = cats.flatMap(c => c.values.map(p => p.v)), ymax = Math.max(1, ...vals) * 1.1;
+  const Y = v => T + ih - v / ymax * ih, cw = iw / cats.length;
+  let g = "";
+  for (const t of niceTicks(ymax)) g += `<line class="grid" x1="${L}" x2="${W - R}" y1="${Y(t)}" y2="${Y(t)}"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${yFmt(t)}</text>`;
+  g += `<line class="axis" x1="${L}" x2="${W - R}" y1="${T + ih}" y2="${T + ih}"/><text transform="translate(12 ${T + ih / 2}) rotate(-90)" text-anchor="middle">${esc(yLabel)}</text>`;
+  cats.forEach((c, i) => {
+    const cx = L + cw * (i + .5), mean = c.values.reduce((a, p) => a + p.v, 0) / c.values.length, n = c.values.length, sp = Math.min(cw * .8, 28 * n) / n;
+    g += `<line x1="${cx - cw * .38}" x2="${cx + cw * .38}" y1="${Y(mean)}" y2="${Y(mean)}" stroke="${c.color}" stroke-width="2" opacity=".55"><title>${esc(c.label)} mean ${sig(mean)}</title></line>`;
+    c.values.forEach((p, k) => {
+      const x = cx + (k - (n - 1) / 2) * sp, hl = mark[c.key + ":" + p.run];
+      g += `<circle cx="${x.toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="${hl ? 5.5 : 4}" fill="${c.color}" ${hl ? 'stroke="var(--ink)" stroke-width="2"' : ""}><title>${esc(c.label)}, run ${p.run}: ${sig(p.v)}</title></circle>`;
+      if (hl) g += `<text x="${(x + 8).toFixed(1)}" y="${(Y(p.v) + 4).toFixed(1)}">run ${p.run}</text>`;
+    });
+    g += `<text x="${cx}" y="${H - 28}" text-anchor="middle">${esc(c.label)}</text>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(yLabel)} per run: ${cats.map(c => esc(c.label)).join(", ")}">${g}</svg>`;
+}
+function viewEd2() {
+  const R = E2.runs_csv, by = (cfg, f) => R.filter(r => r.config === cfg).sort((a, b) => a.run - b.run).map(r => ({run: +r.run, v: +r[f]}));
+  const col = {"t1-rpc-only": PALETTE[1], "t1-dual-source": PALETTE[0], "t2-q1": PALETTE[3], "t2-q2": PALETTE[2]};
+  const cat = (cfg, f, label, key = cfg) => ({key, label: label || E2CFG[cfg], color: col[cfg], values: by(cfg, f)});
+  const mark = {"t1-rpc-only:3": 1, "t1-dual-source:5": 1};
+  const T1 = ["missed_events", "rec_gap_median", "rec_gap_p95", "gap_via_canonical", "gap_via_quorum", "quorum_shortfall_canonical", "unannounced_loss", "canonical_calls",
+    "gap_first_backfill_obs_s_median", "gap_admission_s_median", "gap_admission_minus_backfill_s_median", "proxy_requests", "proxy_429s", "proxy_retries", "proxy_queue_wait_s"];
+  const T2 = ["missed_events", "false_admissions", "false_or_flagged", "digest_conflicts", "conflict_after_admit", "quorum_shortfall_canonical", "time_to_correct_admission_s_median",
+    "proxy_requests", "proxy_429s", "proxy_retries", "proxy_queue_wait_s"];
+  const rc = E2.recompute, t1 = rc.filter(r => r.kind === "rec_gap_median"), t2 = rc.filter(r => r.kind === "false_admissions");
+  const maxd = a => Math.max(0, ...a.map(r => r.diff ?? Infinity));
+  const nbad = E2.runs.filter(r => r.bad.length).length, nexit = E2.runs.filter(r => r.exit_code !== 0).length;
+  const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+  return `<h1>ED-2 fault tests</h1><p class="lede">${esc(E2C.intro)}</p>
+  <div class="note prose small">Built from <code>reports/ed2/</code> (committed) and the run folders in <code>results/ed2/</code>. The <code>results/</code> folder is not tracked by git (see <code>.gitignore</code>), so the run-level checks on this page can be repeated only with the run folders at hand. The pre-registration, with its Addendum 1, is in <a href="../experiments/ed2/README.md">experiments/ed2/README.md</a>.</div>
+  <h2>Outlier runs, the hold and the proxy</h2>
+  <div class="prose"><p>${esc(E2C.context)}</p><ul>${E2C.outliers.map(o => `<li>${esc(o)}</li>`).join("")}</ul>
+  <p>No run is excluded or repeated: none met a repetition rule. See <a href="${E2C.readme}">Series deviations</a> in the README.</p></div>
+  <h2>Gap recovery (Test 1)</h2>
+  <figure class="fig">${runDots([cat("t1-rpc-only", "rec_gap_median"), cat("t1-dual-source", "rec_gap_median")], "median gap recovery per run (s)", v => fmt(v, 0), mark)}
+  <figcaption>One dot per run (10 per configuration, in run order from left to right); the bar is the mean. Outlined dots: t1-dual-source run 5 (16.0 s) is the one dual-source run outside the 1.7 to 6.5 s range; the RPC-only run 3 median (47.6 s) is typical, its outlier is in the tail and the queue (see above).</figcaption></figure>
+  <figure class="fig">${runDots([cat("t1-rpc-only", "gap_first_backfill_obs_s_median", "RPC-only: first getlogs observation", "a1"), cat("t1-rpc-only", "gap_admission_s_median", "RPC-only: admission", "a2"),
+    cat("t1-dual-source", "gap_first_backfill_obs_s_median", "dual-source: first getlogs observation", "b1"), cat("t1-dual-source", "gap_admission_s_median", "dual-source: admission", "b2")],
+    "median time after the head passed the block (s)", v => fmt(v, 0))}
+  <figcaption><code>gap_first_backfill_obs_s</code> against <code>gap_admission_s</code>, per-run medians over the gap events. The backfill finds the logs after about 3 s in both configurations; what differs is how long the observer then waits to admit them (hold plus canonical lookup against quorum from a second source). These timing metrics are secondary and exploratory (Addendum 1).</figcaption></figure>
+  <h2>False admissions (Test 2)</h2>
+  <figure class="fig">${runDots([cat("t2-q1", "false_admissions"), cat("t2-q2", "false_admissions")], "false admissions per run", v => fmt(v, 0))}
+  <figcaption>135 events are corrupted in every run. With q = 1 the first (corrupted) notification is admitted for 126 to 131 of them; the others were admitted with the correct digest because it arrived first. With q = 2 none is admitted wrongly: the 135 go to CONFLICT (<code>digest_conflicts</code> = 135 in all ten runs) and are resolved by the canonical lookup.</figcaption></figure>
+  <h2>Test 1: RPC-only against dual-source</h2>${e2Summary(["t1-rpc-only", "t1-dual-source"], T1)}
+  <h3>Registered paired comparison</h3>${e2Paired("t1", T1)}
+  <h2>Test 2: q = 1 against q = 2</h2>${e2Summary(["t2-q1", "t2-q2"], T2)}
+  <h3>Registered paired comparison</h3>${e2Paired("t2", T2)}
+  <p class="small muted">Values are shown to 4 significant digits; <code>reports/ed2/ed2_config_summary.csv</code> and <code>ed2_paired_differences.csv</code> hold the full precision and every other metric. Figures: ${E2.figures.map(f => `<a href="../${esc(f)}">${esc(f.split("/").pop())}</a>`).join(", ")}.</p>
+  <h2>Independent recomputation</h2>
+  <div class="panel prose small"><p>The page builder recomputes two numbers from each run folder with its own code (it does not import <code>ed2_analysis.py</code>) and compares them with <code>ed2_runs.csv</code>.</p>
+  <ul><li><b>Test 1, median recovery time of the gap events</b>: admission time from <code>db/audit__dori_admissions.csv</code> minus the instant the replay head passed the block in <code>replay_events.csv</code>, for the logs inside the gap window. ${t1.filter(r => r.diff != null && r.diff <= 1e-3).length} of ${t1.length} runs match (largest difference ${maxd(t1).toExponential(1)} s); the number of gap events used equals <code>gap_logs</code> in the report.</li>
+  <li><b>Test 2, false admissions</b>: admissions whose digest differs from the digest the getlogs source recorded for the same key. ${t2.filter(r => r.diff != null && r.diff <= 1e-3).length} of ${t2.length} runs match (largest difference ${maxd(t2)}).</li></ul>
+  <details><summary>Per-run values</summary><div class="wrap"><table><thead><tr><th>Configuration</th><th class="n">Run</th><th>Quantity</th><th class="n">Recomputed</th><th class="n">Report</th><th class="n">Events</th></tr></thead><tbody>
+  ${rc.map(r => `<tr><td>${esc(E2CFG[r.config])}</td><td class="n">${r.run}</td><td class="mono small">${r.kind}</td><td class="n">${r.kind === "rec_gap_median" ? fmt(r.value, 4) : r.value}</td><td class="n">${r.kind === "rec_gap_median" ? fmt(r.reported, 4) : r.reported}</td><td class="n">${r.n}</td></tr>`).join("")}</tbody></table></div></details></div>
+  <h2>All 40 runs</h2>
+  <p class="prose">Exit codes: ${nexit ? nexit + " run(s) exited non-zero" : "all 40 exited 0"}. All manifests record <code>allow_dirty</code> ${E2.runs.every(r => r.allow_dirty === false) ? "false" : "– check below"} and the commits ${[...new Set(E2.runs.map(r => JSON.stringify(r.commits)))].length === 1 ? Object.entries(E2.runs[0].commits).map(([k, v]) => `${esc(k)} <span class="mono">${esc(v)}</span>`).join(", ") : "– they differ, check below"}. Checksums: ${nbad ? `${nbad} run differs from its SHA256SUMS (below)` : "all match"}.</p>
+  <div class="note prose small"><b>Checksum failure, kept:</b> ${esc(E2C.checksum_note)}</div>
+  <div class="wrap"><table><thead><tr><th>Configuration</th><th class="n">Run</th><th class="n">Seed</th><th class="n">Exit</th><th>Checksums</th><th>Settle</th><th>Folder</th></tr></thead><tbody>
+  ${E2.runs.map(r => `<tr><td>${esc(E2CFG[r.config])}</td><td class="n">${r.run}</td><td class="n">${esc(r.seed)}</td><td class="n">${r.exit_code}</td><td>${r.bad.length ? chip("fail", "failed") + `<div class="small">${r.bad.map(b => `<code>${esc(b.path)}</code> (${esc(b.status)})`).join(", ")}; ${r.ok} of ${r.listed} files match</div>` : chip("pass", "ok") + ` <span class="small muted">${r.ok} of ${r.listed}</span>`}</td><td>${esc(r.settle)}</td><td class="mono small">${esc(r.folder.replace("results/ed2/", ""))}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
 function viewArchived() {
   const R = D.reports.revision || {}, rates = R.rates_per_transaction || [], lat = R.latency_decomposition || [], pick = R.pickup_second_of_minute || [];
   const wl = [...new Set(rates.map(r => r.workload))];
@@ -433,7 +515,7 @@ function route() {
   let html, cur = v;
   if (v === "run") { html = viewRun(parts.slice(1).join("/")); cur = "experiments"; }
   else if (v === "story") html = viewStory(parts[1]);
-  else html = ({"": viewOverview, experiments: viewExperiments, series: viewSeries, archived: viewArchived, hardware: viewHardware,
+  else html = ({"": viewOverview, experiments: viewExperiments, series: viewSeries, ed2: viewEd2, archived: viewArchived, hardware: viewHardware,
     evidence: viewEvidence, reviewers: viewReviewers, glossary: viewGlossary, reproduce: viewReproduce}[v] || viewOverview)();
   $("#main").innerHTML = html;
   document.querySelectorAll("#toc a").forEach(a => a.setAttribute("aria-current", a.dataset.v === cur ? "page" : "false"));
@@ -444,7 +526,7 @@ function route() {
   if (v === "glossary") $("#gq").addEventListener("input", e => { const q = e.target.value.toLowerCase(); document.querySelectorAll("#gl > div").forEach(d => d.hidden = q && !d.dataset.t.includes(q)); });
   if (location.hash) $("#main").focus({preventScroll: true});
 }
-$("#toc").innerHTML = VIEWS.map(([v, l], i) => `${i === 3 ? '<li class="group">Results</li>' : i === 6 ? '<li class="group">Reference</li>' : ""}<li><a href="#/${v}" data-v="${v}">${l}</a></li>`).join("");
+$("#toc").innerHTML = VIEWS.map(([v, l], i) => `${i === 3 ? '<li class="group">Results</li>' : i === 7 ? '<li class="group">Reference</li>' : ""}<li><a href="#/${v}" data-v="${v}">${l}</a></li>`).join("");
 $("#built").textContent = `Built ${D.built_utc}. Status of the revision on ${C.status_date}.`;
 window.addEventListener("hashchange", route);
 route();
