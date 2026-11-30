@@ -1,0 +1,87 @@
+# ED-2 experiment matrix: four configurations, two tests, paired design.
+# Refs: ED-2, R1-5, R2-2, R2-5. Read by experiments/ed2/plan.py (run_series.sh) and analysis/ed2_analysis.py.
+#
+# Paired design: both configurations of a test use the same ten seeds and the same faults, so a run k of
+# t1-rpc-only and run k of t1-dual-source see the same window, and run k of t2-q1 and t2-q2 the same corruption plan.
+
+experiment: ed2
+
+replay:
+  rate_blocks_per_s: 100          # whole range at 100 blocks/s: 28,292 blocks, about 4.7 minutes
+  start_block: 8982308
+  end_block: 9010600
+  ground_truth: ground-truth/sepolia_0x5202_8982308_9010600.jsonl
+  ground_truth_sha256: 897c57712b15774e83c3c50fbd83517a9f2cd8fdf9842ff7543f90991747d6f0
+  logs: 2693
+  start_on: first-subscription    # the replay clock starts when the observer subscribes (replay server --start-on-subscribe)
+  host_port: 28545                # the replay server runs as container ed2_replay on the compose network (replay.Dockerfile),
+                                  # not on the Mac; the observer reaches it as ed2_replay:28545, and run_one.sh's health
+                                  # check polls it via 127.0.0.1:28545 (the port mapped to the Mac's loopback)
+
+# One run per seed. The same seeds are used by every configuration.
+seeds: [1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010]
+
+# A run ends when the replay is over and no key has been in OBSERVED or CONFLICT for quiet_s seconds,
+# or timeout_s seconds after the replay ended, whichever comes first (the run records which).
+settle:
+  quiet_s: 60
+  timeout_s: 300
+
+canonical:
+  # Canonical lookups go to real Ethereum Sepolia. The URL is read at run time from this variable of this file
+  # (FinCube checkout, FINCUBE_DIR) and is never written to a committed file or a log.
+  env_var: ETHEREUM_RPC
+  file: web3/subgraph/.env
+
+configs:
+  # Test 1, missed notification (ED-2, R1-5): the replay server drops the WebSocket notifications of a block
+  # window and closes the socket once (--gap FROM:TO --gap-close). The window of run k is windows[k].
+  t1-rpc-only:
+    test: t1
+    sources: [ws, getlogs]
+    q: 2
+    fault: gap
+    env: configs/t1-rpc-only.env
+  t1-dual-source:
+    test: t1
+    sources: [ws, getlogs, subgraph]
+    q: 2
+    fault: gap
+    env: configs/t1-dual-source.env
+  # Test 2, source disagreement (ED-2): the replay server changes proposalId or data in a seeded fraction of
+  # the WebSocket notifications (--corrupt P --seed SEED). eth_getLogs and the subgraph serve the true log.
+  t2-q1:
+    test: t2
+    sources: [ws, getlogs, subgraph]
+    q: 1
+    fault: corrupt
+    env: configs/t2-q1.env
+  t2-q2:
+    test: t2
+    sources: [ws, getlogs, subgraph]
+    q: 2
+    fault: corrupt
+    env: configs/t2-q2.env
+
+faults:
+  gap:
+    close_socket: true            # --gap-close: every WebSocket is dropped once, when the head reaches FROM
+    corrupt: 0
+  corrupt:
+    corrupt: 0.05                 # --corrupt 0.05: round(0.05 * 2693) = 135 logs per seed
+    gap: null
+
+# Test 1 gap windows, one per run, computed from the ground truth by experiments/ed2/make_windows.py
+# (python3 experiments/ed2/make_windows.py check verifies this block). Each window holds 100 to 200 logs and lies in
+# the dense part of the range; logs is the number of ground-truth logs with FROM <= block <= TO.
+windows:
+  - {run: 1, seed: 1001, from: 8989092, to: 8989135, logs: 108}
+  - {run: 2, seed: 1002, from: 9010489, to: 9010524, logs: 177}
+  - {run: 3, seed: 1003, from: 9010453, to: 9010473, logs: 165}
+  - {run: 4, seed: 1004, from: 9010338, to: 9010362, logs: 180}
+  - {run: 5, seed: 1005, from: 8989229, to: 8989381, logs: 161}
+  - {run: 6, seed: 1006, from: 8988692, to: 8988713, logs: 150}
+  - {run: 7, seed: 1007, from: 8989176, to: 8989223, logs: 123}
+  - {run: 8, seed: 1008, from: 8989010, to: 8989067, logs: 144}
+  - {run: 9, seed: 1009, from: 8988519, to: 8988543, logs: 133}
+  - {run: 10, seed: 1010, from: 8989416, to: 8989457, logs: 151}

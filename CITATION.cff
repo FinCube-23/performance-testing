@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use these scripts or data, please cite this version."
+title: "FinCube performance testing: k6 scripts, fault-injection harness and run data for the DORI evaluation"
+version: "2.0.0"
+doi: "TODO: reserved Zenodo version DOI"
+date-released: "TODO: YYYY-MM-DD"
+license: MIT
+repository-code: "https://github.com/FinCube-23/performance-testing"
+authors:
+  - given-names: "Md Ariful"
+    family-names: "Islam"
+  - given-names: "Sampad"
+    family-names: "Sikder"
+  - given-names: "Dipanjal"
+    family-names: "Maitra"
+  - given-names: "Md Antonin"
+    family-names: "Islam"
+  - given-names: "Ashabul Yamin"
+    family-names: "Raad"
+  - given-names: "Md Saef Ullah"
+    family-names: "Miah"
+  - given-names: "Md Muhidul Islam"
+    family-names: "Khan"

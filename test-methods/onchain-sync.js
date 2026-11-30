@@ -5,10 +5,10 @@ import exec from "k6/execution";
 import { etherscanTransactionData } from "../datasets/etherscan-transaction-data.js";
 
 // Configuration
-const BASE_URL_DAO = "http://172.16.231.80:3000/dao-service/proposal-service";
-const BASE_URL_UMS =
-  "http://172.16.231.80:3000/user-management-service/api/organizations/onchain-verifications";
-const BEARER_TOKEN = "";
+const BASE_URL = __ENV.BASE_URL || "http://localhost:3000";
+const BASE_URL_DAO = `${BASE_URL}/dao-service/proposal-service`;
+const BASE_URL_UMS = `${BASE_URL}/user-management-service/api/organizations/onchain-verifications`;
+const BEARER_TOKEN = __ENV.BEARER_TOKEN || "";
 
 // Use SharedArray to share transaction data among VUs efficiently
 const transactions = new SharedArray("transactions", function () {
@@ -17,8 +17,8 @@ const transactions = new SharedArray("transactions", function () {
 
 // Test configuration
 export const options = {
-  vus: 30, // 30 virtual users to handle increased load
-  iterations: 1800, // Total 1800 iterations (one per transaction hash)
+  vus: Number(__ENV.VUS || 30),
+  iterations: Number(__ENV.ITERATIONS || 1800), // one per transaction hash
   duration: "15m", // Increased maximum duration for more transactions
   thresholds: {
     http_req_duration: ["p(95)<5000"], // 95% of requests must complete within 5s

@@ -1,0 +1,20 @@
+{
+  "title": "FinCube performance testing: k6 scripts, fault-injection harness and run data for the DORI evaluation",
+  "upload_type": "software",
+  "version": "2.0.0",
+  "description": "<p>Load-test scripts, experiment harness and raw run data for the evaluation of DORI (Distributed Observation and Reconciliation Interface) in the FinCube DAO-Proposal-Governance system.</p><p>Version 2.0.0 adds: a run wrapper that records machine details, per-container and host telemetry, database health snapshots and checksums for every run; replay and fault-injection experiments (missed notifications, source disagreement, multi-log transactions, consumer-side delivery); repeated runs; and a re-analysis of the version 1 Sepolia data. Version 1 (the original Sepolia stress-test data) remains available as an earlier version of this record.</p>",
+  "creators": [
+    {"name": "Islam, Md Ariful", "affiliation": "TODO"},
+    {"name": "Sikder, Sampad", "affiliation": "TODO"},
+    {"name": "Maitra, Dipanjal", "affiliation": "TODO"},
+    {"name": "Islam, Md Antonin", "affiliation": "TODO"},
+    {"name": "Raad, Ashabul Yamin", "affiliation": "TODO"},
+    {"name": "Miah, Md Saef Ullah", "affiliation": "TODO"},
+    {"name": "Khan, Md Muhidul Islam", "affiliation": "TODO"}
+  ],
+  "license": "TODO",
+  "keywords": ["blockchain event synchronization", "observability", "fault injection", "k6", "event-driven architecture", "reproducibility"],
+  "related_identifiers": [
+    {"identifier": "TODO: FinCube v2.0.0 version DOI", "relation": "references", "scheme": "doi"}
+  ]
+}

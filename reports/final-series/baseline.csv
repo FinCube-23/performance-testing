@@ -1,0 +1,7 @@
+metric,value
+duration_s,301
+host_cpu_mean_pct,6.09
+host_cpu_peak_pct,21.13
+host_mem_used_mean_gb,9.57
+host_mem_used_mean_pct,67.4
+host_swap_used_max_bytes,0.0

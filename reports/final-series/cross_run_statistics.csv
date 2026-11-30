@@ -1,0 +1,11 @@
+metric,description,n_runs,mean,sd,ci95_low,ci95_high
+confirmation_rate,confirmation rate,5,1.0,0.0,1.0,1.0
+ratio3_dao,Ratio3 DAO,5,1.0,0.0,1.0,1.0
+ratio3_ums,Ratio3 UMS,5,1.0,0.0,1.0,1.0
+time_to_last_confirmation_s,time to last confirmation (s),5,1060.78,19.878305,1036.097825,1085.462175
+k6_p95_ms,k6 http_req_duration p95 (ms),5,110.2,15.886472,90.474339,129.925661
+host_cpu_peak,"peak host CPU, whole run (%)",5,60.904,7.396298,51.720283,70.087717
+host_cpu_peak_load_phase,"peak host CPU, load phase (%)",5,47.756,9.481916,35.982646,59.529354
+host_cpu_mean_load_phase,"mean host CPU, load phase (%)",5,34.942,7.991293,25.019499,44.864501
+latency_median_s,"per-transaction latency, median (s), DAO time",5,515.96,20.045398,491.07035,540.84965
+latency_p95_s,"per-transaction latency, p95 (s), DAO time",5,992.88,19.118499,969.141248,1016.618752
